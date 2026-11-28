@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Save, Settings2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { EmptyState, TableSkeleton } from '@/components/ui/PageHeader'
+import { FinancialSettings } from '@/components/settings/FinancialSettings'
 import { Button } from '@/components/ui/Button'
 import { Field, Input, Textarea } from '@/components/ui/Field'
 import { api, parseApiError } from '@/lib/api'
@@ -41,6 +42,9 @@ const keyLabels: Record<string, string> = {
   allow_walk_ins: 'السماح بالزيارات دون موعد',
   queue_auto_call: 'استدعاء تلقائي للطابور',
   currency: 'العملة',
+  reception_receipt_width: 'عرض إيصال الاستقبال (مم)',
+  reception_auto_print_receipt: 'طباعة إيصال الاستقبال تلقائياً',
+  reception_allow_edit_previous_shifts: 'السماح بتعديل مرضى وخدمات الورديات السابقة',
   timezone: 'المنطقة الزمنية',
   mrn_prefix: 'بادئة رقم الملف',
   duplicate_score_threshold: 'حد تطابق المرضى المكررين',
@@ -212,6 +216,8 @@ export function GeneralSettings() {
           })}
         </div>
       </section>
+
+      {currentGroup === 'finance' ? <FinancialSettings /> : null}
     </div>
   )
 }

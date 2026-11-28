@@ -164,6 +164,7 @@ export interface Patient {
 
 export interface PatientDetail {
   patient: Patient
+  insurances?: PatientInsurance[]
   recent_encounters: Encounter[]
   upcoming_appointments: Appointment[]
 }
@@ -374,6 +375,21 @@ export interface Setting {
   type: string
   is_public: boolean
   updated_at?: string
+}
+
+export interface PaymentMethod {
+  id: number
+  code: string
+  name_ar: string
+  name_en?: string | null
+  account_id: number
+  account?: Pick<Account, 'id' | 'code' | 'name_ar' | 'name_en' | 'type'> | null
+  is_active: boolean
+}
+
+export interface PaymentMethodsBootstrap {
+  payment_methods: PaymentMethod[]
+  accounts: Array<Pick<Account, 'id' | 'code' | 'name_ar' | 'name_en' | 'type' | 'is_active'>>
 }
 
 export interface OptionItem {
@@ -987,6 +1003,157 @@ export interface FinanceExpense {
   creator?: { id: number; name: string } | null
 }
 
+export interface ReceptionVisitItem {
+  id: number
+  type: 'service' | 'lab' | 'radiology'
+  code?: string | null
+  name_ar: string
+  name_en?: string | null
+  price: number
+  discount_type?: 'percent' | 'amount' | null
+  discount_value?: number
+  discount_amount?: number
+  net_price?: number
+  patient_amount?: number
+  insurance_amount?: number
+  quantity: number
+  reference_number?: string | null
+  doctor_id?: number | null
+  doctor_name?: string | null
+  nurse_id?: number | null
+  nurse_name?: string | null
+  encounter_id?: number | null
+}
+
+export interface ReceptionDepartment {
+  id: number
+  code?: string | null
+  name_ar: string
+  name_en?: string | null
+  name: string
+  is_active: boolean
+  is_open: boolean
+  session_id?: number | null
+  opened_by_name?: string | null
+  opened_at?: string | null
+}
+
+export interface ReceptionShift {
+  id: number
+  shift_number: string
+  branch_id: number
+  shift_date?: string | null
+  status: 'open' | 'closed'
+  opened_at?: string | null
+  closed_at?: string | null
+  opened_by_name?: string | null
+  closed_by_name?: string | null
+  opening_balance: number
+}
+
+export interface ReceptionShiftBrief extends ReceptionShift {}
+
+export interface ReceptionStaffMember {
+  id: number
+  name: string
+  username: string
+  job_title?: string | null
+  department_id?: number | null
+  department?: Pick<Department, 'id' | 'name_ar' | 'name_en'> | null
+  roles: Array<Pick<Role, 'id' | 'name' | 'name_ar' | 'name_en'>>
+}
+
+export interface ReceptionShiftTotals {
+  gross: number
+  discount: number
+  net: number
+  patient_amount: number
+  insurance_amount: number
+  collected: number
+  opening_balance: number
+  expected_cash: number
+  receipts_count: number
+  by_payment_method: Array<{ id: number | null; code: string; name_ar: string; name_en?: string | null; amount: number; count: number }>
+  by_user: Array<{ id: number | null; name: string; username: string; amount: number; count: number }>
+  by_department: Array<{ id: number | null; name_ar: string; name_en?: string | null; amount: number; count: number }>
+  by_insurance_provider: Array<{ id: number; name: string; amount: number; count: number }>
+}
+
+export interface ReceptionShiftSummary {
+  shift: ReceptionShift
+  can_close: boolean
+  open_departments: Array<{
+    id: number
+    department_id: number
+    name_ar?: string | null
+    name_en?: string | null
+    opened_by_name?: string | null
+    opened_at?: string | null
+  }>
+  totals: ReceptionShiftTotals
+}
+
+export interface ReceptionVisit {
+  id: number
+  receipt_number: string
+  is_editable?: boolean
+  kind: 'registration' | 'service' | 'extra'
+  parent_visit_id?: number | null
+  shift_id?: number | null
+  shift_number?: string | null
+  queue_number: number
+  queue_label: string
+  queue_date?: string | null
+  patient: {
+    id: number | null
+    mrn?: string | null
+    name_ar: string
+    name_en: string
+    age?: number | null
+    phone?: string | null
+    address?: string | null
+  }
+  patient_name: string
+  department: {
+    id: number | null
+    name_ar: string
+    name_en?: string | null
+  }
+  department_name: string
+  service: {
+    id: number | null
+    code?: string | null
+    name_ar: string
+    name_en?: string | null
+  } | null
+  service_name: string | null
+  service_price: number
+  items: ReceptionVisitItem[]
+  amount: number
+  patient_amount?: number
+  insurance_company_amount?: number
+  discount_amount?: number
+  insurance_provider?: InsuranceProvider | null
+  insurance_claim_number?: string | null
+  payment_method: {
+    id: number | null
+    code: string
+    name_ar: string
+    name_en?: string | null
+  } | null
+  payment_method_name: string | null
+  invoice_number?: string | null
+  payment_number?: string | null
+  collected_by: {
+    id: number | null
+    name?: string | null
+    username: string
+  }
+  collected_by_name: string
+  notes?: string | null
+  created_at?: string | null
+}
+
 // HR / Inpatient / Insurance contracts / Devices
 export interface Employee {
   id: number
@@ -1122,6 +1289,7 @@ export interface Service {
   name_en?: string | null
   category?: string | null
   price: number
+  revenue_account_id?: number | null
   is_active: boolean
 }
 

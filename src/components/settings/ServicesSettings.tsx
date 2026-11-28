@@ -8,7 +8,7 @@ import { Field, Input, Select } from '@/components/ui/Field'
 import { Modal } from '@/components/ui/Modal'
 import { Badge } from '@/components/ui/Badge'
 import { api, parseApiError } from '@/lib/api'
-import type { ApiEnvelope, Service } from '@/lib/types'
+import type { ApiEnvelope, ChartAccount, Service } from '@/lib/types'
 
 type ServiceForm = {
   code: string
@@ -16,10 +16,19 @@ type ServiceForm = {
   name_en: string
   category: string
   price: string
+  revenue_account_id: string
   is_active: boolean
 }
 
-const emptyForm: ServiceForm = { code: '', name_ar: '', name_en: '', category: '', price: '0', is_active: true }
+const emptyForm: ServiceForm = {
+  code: '',
+  name_ar: '',
+  name_en: '',
+  category: '',
+  price: '0',
+  revenue_account_id: '',
+  is_active: true,
+}
 
 export function ServicesSettings() {
   const queryClient = useQueryClient()
@@ -35,6 +44,18 @@ export function ServicesSettings() {
     },
   })
 
+  const accountsQuery = useQuery({
+    queryKey: ['chart-of-accounts'],
+    queryFn: async () => {
+      const { data } = await api.get<ApiEnvelope<{ accounts: ChartAccount[] }>>('/accounting/chart-of-accounts')
+      return data.data.accounts
+    },
+  })
+
+  const revenueAccounts = (accountsQuery.data ?? []).filter(
+    (account) => account.type === 'revenue' && account.is_active,
+  )
+
   const saveMutation = useMutation({
     mutationFn: async () => {
       const payload = {
@@ -43,6 +64,7 @@ export function ServicesSettings() {
         name_en: form.name_en || null,
         category: form.category || null,
         price: Number(form.price || 0),
+        revenue_account_id: form.revenue_account_id ? Number(form.revenue_account_id) : null,
         is_active: form.is_active,
       }
       if (editing) await api.patch(`/services/${editing.id}`, payload)
@@ -83,7 +105,7 @@ export function ServicesSettings() {
       <div className="table-shell">
         {servicesQuery.isLoading ? <TableSkeleton rows={6} /> : rows.length ? (
           <table className="data-table">
-            <thead><tr><th>الرمز</th><th>اسم الخدمة</th><th>التصنيف</th><th>السعر</th><th>الحالة</th><th>الإجراءات</th></tr></thead>
+            <thead><tr><th>الرمز</th><th>اسم الخدمة</th><th>التصنيف</th><th>السعر</th><th>حساب الإيراد</th><th>الحالة</th><th>الإجراءات</th></tr></thead>
             <tbody>
               {rows.map((service) => (
                 <tr key={service.id}>
@@ -91,6 +113,9 @@ export function ServicesSettings() {
                   <td className="font-semibold">{service.name_ar}</td>
                   <td>{service.category ?? '—'}</td>
                   <td>{service.price}</td>
+                  <td>
+                    {revenueAccounts.find((account) => account.id === service.revenue_account_id)?.code ?? '—'}
+                  </td>
                   <td>
                     <Badge tone={service.is_active ? 'success' : 'neutral'} dot>
                       {service.is_active ? 'نشطة' : 'غير نشطة'}
@@ -105,6 +130,7 @@ export function ServicesSettings() {
                         name_en: service.name_en ?? '',
                         category: service.category ?? '',
                         price: String(service.price),
+                        revenue_account_id: service.revenue_account_id ? String(service.revenue_account_id) : '',
                         is_active: service.is_active,
                       })
                       setOpen(true)
@@ -138,6 +164,19 @@ export function ServicesSettings() {
           <Field label="اسم الخدمة (إنجليزي)"><Input value={form.name_en} onChange={(e) => setForm({ ...form, name_en: e.target.value })} /></Field>
           <Field label="التصنيف"><Input value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} /></Field>
           <Field label="السعر"><Input type="number" min="0" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} /></Field>
+          <Field label="حساب الإيراد في شجرة الحسابات">
+            <Select
+              value={form.revenue_account_id}
+              onChange={(e) => setForm({ ...form, revenue_account_id: e.target.value })}
+            >
+              <option value="">الافتراضي (4010)</option>
+              {revenueAccounts.map((account) => (
+                <option key={account.id} value={account.id}>
+                  {account.code} - {account.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
           <Field label="الحالة">
             <Select value={form.is_active ? 'active' : 'inactive'} onChange={(e) => setForm({ ...form, is_active: e.target.value === 'active' })}>
               <option value="active">نشطة</option>

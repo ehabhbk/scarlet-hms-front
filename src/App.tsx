@@ -7,6 +7,7 @@ import { LoginPage } from '@/pages/LoginPage'
 import { DashboardPage } from '@/pages/DashboardPage'
 import { PatientsPage } from '@/pages/PatientsPage'
 import { PatientDetailPage } from '@/pages/PatientDetailPage'
+import { ReceptionPage } from '@/pages/ReceptionPage'
 import { PatientFormPage } from '@/pages/PatientFormPage'
 import { FinancePage } from '@/pages/finance/FinancePage'
 import { ChartOfAccountsPage } from '@/pages/finance/ChartOfAccountsPage'
@@ -61,6 +62,14 @@ export default function App() {
           <Route index element={<Navigate to="/dashboard" replace />} />
           <Route path="/dashboard" element={guard('dashboard.view', <DashboardPage />)} />
 
+          <Route
+            path="/reception"
+            element={
+              <RequirePermission permission={['reception.view', 'reception.manage']} mode="any">
+                <ReceptionPage />
+              </RequirePermission>
+            }
+          />
           <Route path="/patients" element={guard('patients.view', <PatientsPage />)} />
           <Route path="/patients/new" element={guard('patients.create', <PatientFormPage />)} />
           <Route path="/patients/:id" element={guard('patients.view', <PatientDetailPage />)} />

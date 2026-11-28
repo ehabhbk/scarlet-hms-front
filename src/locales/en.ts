@@ -98,6 +98,7 @@ export const en: Translation = {
     labResults: 'Laboratory results',
     radiologyResults: 'Radiology & ultrasound results',
     generalSettings: 'General settings',
+    reception: 'Reception',
     services: 'Services',
     labTestsSettings: 'Lab test settings',
     labDevicesSettings: 'Lab device settings',

@@ -96,6 +96,7 @@ export const ar = {
     labResults: 'نتائج المختبر',
     radiologyResults: 'نتائج الأشعة والموجات',
     generalSettings: 'الإعدادات العامة',
+    reception: 'الاستقبال',
     services: 'الخدمات',
     labTestsSettings: 'إعدادات الفحوصات',
     labDevicesSettings: 'إعدادات أجهزة المختبر',

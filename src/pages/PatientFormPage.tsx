@@ -5,46 +5,34 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { AlertTriangle, ArrowLeft, ArrowRight, Contact, IdCard, Loader2, Save, Stethoscope } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, ArrowRight, IdCard, Loader2, Save } from 'lucide-react'
 import { toast } from 'sonner'
 import { PageHeader } from '@/components/ui/PageHeader'
 import { Button } from '@/components/ui/Button'
-import { Field, Input, Select, Textarea } from '@/components/ui/Field'
+import { Field, Input, Select } from '@/components/ui/Field'
 import { Modal } from '@/components/ui/Modal'
 import { Badge } from '@/components/ui/Badge'
 import { api, getFieldError, parseApiError } from '@/lib/api'
 import type { ParsedApiError } from '@/lib/api'
-import type { ApiEnvelope, Patient, PatientDetail } from '@/lib/types'
-import { useMeta } from '@/hooks/useMeta'
+import type { ApiEnvelope, InsuranceProvider, Patient, PatientDetail } from '@/lib/types'
 import { useLocale } from '@/hooks/useLocale'
-import { useAuthStore } from '@/stores/auth'
-import { nameOf, toDateInput } from '@/lib/format'
 
 const emptyValues = {
-  first_name_ar: '',
-  last_name_ar: '',
-  first_name_en: '',
-  last_name_en: '',
-  national_id: '',
-  passport_number: '',
-  gender: '',
-  date_of_birth: '',
+  name: '',
   phone: '',
-  alt_phone: '',
-  email: '',
-  marital_status: '',
-  nationality: 'سوداني',
-  blood_type: '',
+  gender: '',
+  age: '',
   address: '',
-  city: '',
-  emergency_contact_name: '',
-  emergency_contact_phone: '',
-  emergency_contact_relation: '',
-  notes: '',
-  registration_branch_id: '',
+  insurance_provider_id: '',
 }
 
 type FormValues = typeof emptyValues
+
+const splitName = (name: string): [string, string] => {
+  const parts = name.trim().split(/\s+/).filter(Boolean)
+  const first = parts.shift() ?? ''
+  return [first, parts.join(' ')]
+}
 
 function FormSection({
   icon: Icon,
@@ -63,7 +51,7 @@ function FormSection({
         </span>
         <h2 className="text-sm font-bold text-ink">{title}</h2>
       </div>
-      <div className="grid grid-cols-1 gap-4 p-5 sm:grid-cols-2 lg:grid-cols-3">{children}</div>
+      <div className="grid grid-cols-1 gap-4 p-5 sm:grid-cols-2">{children}</div>
     </div>
   )
 }
@@ -92,37 +80,21 @@ export function PatientFormPage() {
   const params = useParams()
   const patientId = params.id ? Number(params.id) : null
   const isEdit = Boolean(patientId)
-  const user = useAuthStore((state) => state.user)
-  const { data: meta } = useMeta()
   const [duplicates, setDuplicates] = useState<ParsedApiError['duplicates']>([])
   const [duplicateOpen, setDuplicateOpen] = useState(false)
 
   const schema = useMemo(
     () =>
       z.object({
-        first_name_ar: z.string().trim().min(1, { message: t('validation.required') }),
-        last_name_ar: z.string().trim().min(1, { message: t('validation.required') }),
-        first_name_en: z.string(),
-        last_name_en: z.string(),
-        national_id: z.string(),
-        passport_number: z.string(),
+        name: z.string().trim().min(1, { message: t('validation.required') }),
+        phone: z.string().trim().min(1, { message: t('validation.required') }),
         gender: z.string().min(1, { message: t('validation.required') }),
-        date_of_birth: z.string().min(1, { message: t('validation.required') }),
-        phone: z.string(),
-        alt_phone: z.string(),
-        email: z.string().refine((value) => !value || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value), {
-          message: t('validation.invalidEmail'),
-        }),
-        marital_status: z.string(),
-        nationality: z.string(),
-        blood_type: z.string(),
-        address: z.string(),
-        city: z.string(),
-        emergency_contact_name: z.string(),
-        emergency_contact_phone: z.string(),
-        emergency_contact_relation: z.string(),
-        notes: z.string(),
-        registration_branch_id: z.string(),
+        age: z.string().min(1, { message: t('validation.required') }).refine(
+          (value) => Number(value) >= 0 && Number(value) <= 120,
+          { message: t('validation.required') },
+        ),
+        address: z.string().trim().min(1, { message: t('validation.required') }),
+        insurance_provider_id: z.string(),
       }),
     [t],
   )
@@ -135,10 +107,7 @@ export function PatientFormPage() {
     formState: { errors, isSubmitting },
   } = useForm<FormValues>({
     resolver: zodResolver(schema),
-    defaultValues: {
-      ...emptyValues,
-      registration_branch_id: user?.branch_id ? String(user.branch_id) : '',
-    },
+    defaultValues: emptyValues,
   })
 
   const { data: patientData, isLoading } = useQuery({
@@ -150,43 +119,40 @@ export function PatientFormPage() {
     enabled: isEdit,
   })
 
+  const providersQuery = useQuery({
+    queryKey: ['insurance-providers', 'patient-form'],
+    queryFn: async () => {
+      const { data } = await api.get<ApiEnvelope<InsuranceProvider[]>>('/insurance-providers?per_page=100')
+      return data.data
+    },
+  })
+
   useEffect(() => {
     const patient = patientData?.patient
+    if (! patient) return
 
-    if (!patient) return
-
+    const activeInsurance = patientData?.insurances?.find((item) => item.status === 'active')
     reset({
-      first_name_ar: patient.first_name_ar ?? '',
-      last_name_ar: patient.last_name_ar ?? '',
-      first_name_en: patient.first_name_en ?? '',
-      last_name_en: patient.last_name_en ?? '',
-      national_id: patient.national_id ?? '',
-      passport_number: patient.passport_number ?? '',
-      gender: patient.gender ?? '',
-      date_of_birth: toDateInput(patient.date_of_birth),
+      name: patient.full_name_ar || `${patient.first_name_ar} ${patient.last_name_ar}`.trim(),
       phone: patient.phone ?? '',
-      alt_phone: patient.alt_phone ?? '',
-      email: patient.email ?? '',
-      marital_status: patient.marital_status ?? '',
-      nationality: patient.nationality ?? '',
-      blood_type: patient.blood_type ?? '',
+      gender: patient.gender ?? '',
+      age: patient.age !== null && patient.age !== undefined ? String(patient.age) : '',
       address: patient.address ?? '',
-      city: patient.city ?? '',
-      emergency_contact_name: patient.emergency_contact_name ?? '',
-      emergency_contact_phone: patient.emergency_contact_phone ?? '',
-      emergency_contact_relation: patient.emergency_contact_relation ?? '',
-      notes: patient.notes ?? '',
-      registration_branch_id: patient.registration_branch?.id ? String(patient.registration_branch.id) : '',
+      insurance_provider_id: activeInsurance ? String(activeInsurance.insurance_provider_id) : '',
     })
   }, [patientData, reset])
 
   const mutation = useMutation({
     mutationFn: async ({ values, ignoreDuplicates }: { values: FormValues; ignoreDuplicates: boolean }) => {
+      const [firstName, lastName] = splitName(values.name)
       const payload = {
-        ...values,
-        first_name_en: values.first_name_en || null,
-        last_name_en: values.last_name_en || null,
-        registration_branch_id: values.registration_branch_id ? Number(values.registration_branch_id) : null,
+        first_name_ar: firstName,
+        last_name_ar: lastName,
+        gender: values.gender,
+        age: Number(values.age),
+        phone: values.phone,
+        address: values.address,
+        insurance_provider_id: values.insurance_provider_id ? Number(values.insurance_provider_id) : null,
         ...(ignoreDuplicates ? { ignore_duplicates: true } : {}),
       }
 
@@ -213,11 +179,17 @@ export function PatientFormPage() {
 
       if (parsed.errors) {
         let fieldMapped = false
-        ;(Object.keys(parsed.errors) as Array<keyof FormValues>).forEach((field) => {
-          const message = getFieldError(parsed, field)
-          if (message) {
+        const fieldMap: Record<string, keyof FormValues> = {
+          first_name_ar: 'name',
+          last_name_ar: 'name',
+          date_of_birth: 'age',
+        }
+        ;(Object.keys(parsed.errors) as string[]).forEach((field) => {
+          const target = fieldMap[field] ?? (field in emptyValues ? (field as keyof FormValues) : null)
+          const message = target ? getFieldError(parsed, target) : null
+          if (target && message) {
             fieldMapped = true
-            setError(field, { type: 'server', message })
+            setError(target, { type: 'server', message })
           }
         })
         if (fieldMapped) {
@@ -268,21 +240,14 @@ export function PatientFormPage() {
           </div>
         ) : null}
 
-        <FormSection icon={IdCard} title={t('patients.basicInfo')}>
-          <Field label={t('patients.firstNameAr')} htmlFor="first_name_ar" required error={errors.first_name_ar?.message}>
-            <Input id="first_name_ar" {...register('first_name_ar')} placeholder="محمد" />
-          </Field>
-          <Field label={t('patients.lastNameAr')} htmlFor="last_name_ar" required error={errors.last_name_ar?.message}>
-            <Input id="last_name_ar" {...register('last_name_ar')} placeholder="عبد الله" />
-          </Field>
-          <Field label={t('patients.dateOfBirth')} htmlFor="date_of_birth" required error={errors.date_of_birth?.message}>
-            <Input id="date_of_birth" type="date" max={new Date().toISOString().slice(0, 10)} {...register('date_of_birth')} />
-          </Field>
-          <Field label={t('patients.firstNameEn')} htmlFor="first_name_en" error={errors.first_name_en?.message}>
-            <Input id="first_name_en" dir="ltr" {...register('first_name_en')} placeholder="Mohamed" />
-          </Field>
-          <Field label={t('patients.lastNameEn')} htmlFor="last_name_en" error={errors.last_name_en?.message}>
-            <Input id="last_name_en" dir="ltr" {...register('last_name_en')} placeholder="Abdalla" />
+        <FormSection icon={IdCard} title={locale === 'ar' ? 'بيانات المريض' : 'Patient details'}>
+          <div className="sm:col-span-2">
+            <Field label={locale === 'ar' ? 'اسم المريض' : 'Patient name'} htmlFor="name" required error={errors.name?.message}>
+              <Input id="name" {...register('name')} placeholder={locale === 'ar' ? 'الاسم الكامل' : 'Full name'} />
+            </Field>
+          </div>
+          <Field label={t('patients.phone')} htmlFor="phone" required error={errors.phone?.message}>
+            <Input id="phone" dir="ltr" inputMode="tel" {...register('phone')} placeholder="0912345678" />
           </Field>
           <Field label={t('patients.gender')} htmlFor="gender" required error={errors.gender?.message}>
             <Select id="gender" {...register('gender')}>
@@ -292,72 +257,23 @@ export function PatientFormPage() {
               <option value="other">{t('patients.other')}</option>
             </Select>
           </Field>
-          <Field label={t('patients.nationalId')} htmlFor="national_id" hint={t('patients.nationalIdHint')} error={errors.national_id?.message}>
-            <Input id="national_id" dir="ltr" {...register('national_id')} placeholder="11010101234" />
+          <Field label={t('patients.age')} htmlFor="age" required error={errors.age?.message}>
+            <Input id="age" type="number" min={0} max={120} {...register('age')} />
           </Field>
-          <Field label={t('patients.passport')} htmlFor="passport_number" error={errors.passport_number?.message}>
-            <Input id="passport_number" dir="ltr" {...register('passport_number')} />
-          </Field>
-          <Field label={t('patients.maritalStatus')} htmlFor="marital_status" error={errors.marital_status?.message}>
-            <Select id="marital_status" {...register('marital_status')}>
-              <option value="">{t('common.none')}</option>
-              <option value="single">{locale === 'ar' ? 'أعزب' : 'Single'}</option>
-              <option value="married">{locale === 'ar' ? 'متزوج' : 'Married'}</option>
-              <option value="divorced">{locale === 'ar' ? 'مطلق' : 'Divorced'}</option>
-              <option value="widowed">{locale === 'ar' ? 'أرمل' : 'Widowed'}</option>
-            </Select>
-          </Field>
-          <Field label={t('patients.nationality')} htmlFor="nationality" error={errors.nationality?.message}>
-            <Input id="nationality" {...register('nationality')} />
-          </Field>
-          <Field label={t('patients.bloodType')} htmlFor="blood_type" error={errors.blood_type?.message}>
-            <Select id="blood_type" {...register('blood_type')}>
-              <option value="">{t('common.none')}</option>
-              {['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'].map((type) => (
-                <option key={type} value={type}>{type}</option>
-              ))}
-            </Select>
-          </Field>
-          <Field label={t('patients.registeredBranch')} htmlFor="registration_branch_id" error={errors.registration_branch_id?.message}>
-            <Select id="registration_branch_id" {...register('registration_branch_id')}>
-              <option value="">{t('common.none')}</option>
-              {meta?.branches.map((branch) => (
-                <option key={branch.id} value={branch.id}>{nameOf(branch, locale)}</option>
-              ))}
-            </Select>
-          </Field>
-        </FormSection>
-
-        <FormSection icon={Contact} title={t('patients.contactSection')}>
-          <Field label={t('patients.phone')} htmlFor="phone" hint={t('patients.phoneHint')} error={errors.phone?.message}>
-            <Input id="phone" dir="ltr" inputMode="tel" {...register('phone')} placeholder="0912345678" />
-          </Field>
-          <Field label={t('common.optional')} htmlFor="alt_phone" error={errors.alt_phone?.message}>
-            <Input id="alt_phone" dir="ltr" inputMode="tel" {...register('alt_phone')} />
-          </Field>
-          <Field label="البريد الإلكتروني" htmlFor="email" error={errors.email?.message}>
-            <Input id="email" dir="ltr" type="email" {...register('email')} placeholder="name@example.com" />
-          </Field>
-          <Field label={t('patients.city')} htmlFor="city" error={errors.city?.message}>
-            <Input id="city" {...register('city')} />
-          </Field>
-          <Field label={t('patients.address')} htmlFor="address" className="sm:col-span-2" error={errors.address?.message}>
+          <Field label={t('patients.address')} htmlFor="address" required error={errors.address?.message}>
             <Input id="address" {...register('address')} />
           </Field>
-          <Field label={t('patients.emergencyName')} htmlFor="emergency_contact_name" error={errors.emergency_contact_name?.message}>
-            <Input id="emergency_contact_name" {...register('emergency_contact_name')} />
-          </Field>
-          <Field label={t('patients.emergencyPhone')} htmlFor="emergency_contact_phone" error={errors.emergency_contact_phone?.message}>
-            <Input id="emergency_contact_phone" dir="ltr" inputMode="tel" {...register('emergency_contact_phone')} />
-          </Field>
-          <Field label={t('patients.emergencyRelation')} htmlFor="emergency_contact_relation" error={errors.emergency_contact_relation?.message}>
-            <Input id="emergency_contact_relation" {...register('emergency_contact_relation')} />
-          </Field>
-        </FormSection>
-
-        <FormSection icon={Stethoscope} title={t('patients.notes')}>
-          <Field label={t('patients.notes')} htmlFor="notes" className="sm:col-span-2 lg:col-span-3">
-            <Textarea id="notes" rows={4} {...register('notes')} />
+          <Field
+            label={locale === 'ar' ? 'شركة التأمين (اختياري)' : 'Insurance company (optional)'}
+            htmlFor="insurance_provider_id"
+            error={errors.insurance_provider_id?.message}
+          >
+            <Select id="insurance_provider_id" {...register('insurance_provider_id')}>
+              <option value="">{locale === 'ar' ? 'بدون تأمين' : 'No insurance'}</option>
+              {(providersQuery.data ?? []).filter((provider) => provider.is_active).map((provider) => (
+                <option key={provider.id} value={provider.id}>{provider.name}</option>
+              ))}
+            </Select>
           </Field>
         </FormSection>
 

@@ -29,6 +29,7 @@ import {
   ShieldCheck,
   Stethoscope,
   TestTubes,
+  Ticket,
   TrendingUp,
   UserCog,
   Users,
@@ -37,7 +38,7 @@ import {
 import { BrandMark } from '@/components/brand/Brand'
 import { useAuthStore } from '@/stores/auth'
 import { useUiStore } from '@/stores/ui'
-import { usePermission } from '@/hooks/useMeta'
+import { useAnyPermission, usePermission } from '@/hooks/useMeta'
 import { useIsRtl } from '@/hooks/useLocale'
 import { settingsSections } from '@/lib/settingsNav'
 import { cn } from '@/lib/utils'
@@ -83,6 +84,7 @@ function useNavSections(): NavSection[] {
   const canManageRoles = usePermission('roles.manage')
   const canViewAudit = usePermission('audit.view')
   const canManageSettings = usePermission('settings.manage')
+  const canViewReception = useAnyPermission(['reception.view', 'reception.manage'])
   const branchId = useAuthStore((state) => state.user?.branch_id)
 
   return [
@@ -93,6 +95,7 @@ function useNavSections(): NavSection[] {
     {
       label: 'nav.clinical',
       items: [
+        ...(canViewReception ? [{ to: '/reception', label: 'nav.reception', icon: Ticket, end: true }] : []),
         { to: '/patients', label: 'nav.patients', icon: Users, permission: 'patients.view', end: true },
         { to: '/appointments', label: 'nav.appointments', icon: CalendarDays, permission: 'appointments.view', end: true },
         { to: '/queues', label: 'nav.queues', icon: ListOrdered, permission: 'queues.view', end: true },

@@ -13,14 +13,8 @@ import { usePermission } from '@/hooks/useMeta'
 import { api, parseApiError } from '@/lib/api'
 import { useFinance } from '@/lib/finance'
 import { todayInput } from '@/lib/format'
-import type { ApiEnvelope, ApiMeta, ChartAccount, FinanceExpense } from '@/lib/types'
+import type { ApiEnvelope, ApiMeta, ChartAccount, FinanceExpense, PaymentMethod, PaymentMethodsBootstrap } from '@/lib/types'
 import { printReport } from '@/utils/printReport'
-
-const PAYMENT_METHODS = [
-  { value: 'cash', ar: 'نقداً', en: 'Cash' },
-  { value: 'bank', ar: 'بنك', en: 'Bank' },
-  { value: 'card', ar: 'بطاقة', en: 'Card' },
-]
 
 export function ExpensesPage() {
   const { money, organization, date, locale } = useFinance()
@@ -50,6 +44,14 @@ export function ExpensesPage() {
     queryFn: async () => {
       const { data } = await api.get<ApiEnvelope<{ accounts: ChartAccount[] }>>('/accounting/chart-of-accounts')
       return data.data.accounts
+    },
+  })
+
+  const methodsQuery = useQuery({
+    queryKey: ['payment-methods'],
+    queryFn: async () => {
+      const { data } = await api.get<ApiEnvelope<PaymentMethodsBootstrap>>('/payment-methods?active_only=1')
+      return data.data.payment_methods
     },
   })
 
@@ -235,6 +237,7 @@ export function ExpensesPage() {
           open={showModal}
           onClose={() => setShowModal(false)}
           accounts={(accountsQuery.data ?? []).filter((account) => account.type === 'expense' && account.is_active)}
+          methods={methodsQuery.data ?? []}
           onSuccess={() => {
             setShowModal(false)
             invalidate()
@@ -250,27 +253,31 @@ function ExpenseFormModal({
   open,
   onClose,
   accounts,
+  methods,
   onSuccess,
 }: {
   open: boolean
   onClose: () => void
   accounts: ChartAccount[]
+  methods: PaymentMethod[]
   onSuccess: () => void
 }) {
-  const { locale } = useFinance()
   const [form, setForm] = useState({
     category: '',
     amount: '',
     account_id: '',
     expense_date: todayInput(),
     description: '',
-    payment_method: 'cash',
+    payment_method: '',
   })
+
+  const selectedMethod = form.payment_method || methods[0]?.code || ''
 
   const mutation = useMutation({
     mutationFn: async () =>
       api.post('/expenses', {
         ...form,
+        payment_method: selectedMethod,
         amount: Number(form.amount),
         account_id: Number(form.account_id),
       }),
@@ -325,13 +332,15 @@ function ExpenseFormModal({
         </Field>
         <Field label="طريقة الدفع" required>
           <Select
-            value={form.payment_method}
+            value={selectedMethod}
             onChange={(event) => setForm({ ...form, payment_method: event.target.value })}
             required
           >
-            {PAYMENT_METHODS.map((method) => (
-              <option key={method.value} value={method.value}>
-                {method[locale]}
+            <option value="">اختر طريقة الدفع</option>
+            {methods.map((method) => (
+              <option key={method.id} value={method.code}>
+                {method.name_ar}
+                {method.account ? ` — ${method.account.code}` : ''}
               </option>
             ))}
           </Select>
