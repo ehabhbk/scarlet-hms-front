@@ -417,7 +417,7 @@ export function ResultEntryWorkspace() {
       )
 
       if (!data.data) {
-        toast.info(`لا توجد نتيجة جاهزة لـ ${item.test?.name_ar ?? 'هذا الفحص'}`)
+        toast.info(`لا توجد نتيجة جاهزة لـ ${item.test?.code ?? 'هذا الفحص'}`)
         return
       }
 
@@ -621,7 +621,7 @@ export function ResultEntryWorkspace() {
                 const value = storedValues.find((entry) => entry.lab_test_parameter_id === parameter.id)
                 return `<tr>
                   <td>${index + 1}</td>
-                  <td>${escapeHtml(parameter.name_ar)}</td>
+                  <td dir="ltr">${escapeHtml(parameter.code ?? '—')}</td>
                   <td>${escapeHtml(value?.value ?? '—')}</td>
                   <td>${escapeHtml(parameter.unit ?? '—')}</td>
                   <td>${escapeHtml(parameter.reference_range ?? '—')}</td>
@@ -632,7 +632,7 @@ export function ResultEntryWorkspace() {
           : `<tr><td>1</td><td>النتيجة</td><td>${escapeHtml(item.result_value ?? '—')}</td><td>${escapeHtml(item.result_unit ?? '—')}</td><td>—</td><td>${escapeHtml(item.flag ?? '—')}</td></tr>`
 
         return `<section class="report-block">
-  <h2>${itemIndex + 1}. ${escapeHtml(item.test?.name_ar ?? '—')} <small>${escapeHtml(item.test?.code ?? '')}</small></h2>
+  <h2>${itemIndex + 1}. <span dir="ltr">${escapeHtml(item.test?.code ?? '—')}</span></h2>
   <div class="meta">المُدخل: ${escapeHtml(item.entered_by_user?.name ?? '—')} &nbsp;|&nbsp; المُعتمد: ${escapeHtml(item.approved_by_user?.name ?? '—')}</div>
   <table><thead><tr><th>#</th><th>البراميتر</th><th>القيمة</th><th>الوحدة</th><th>المدى الطبيعي</th><th>العلامة</th></tr></thead><tbody>${rows}</tbody></table>
 </section>`
@@ -910,8 +910,7 @@ ${sections}
                         </span>
                         <Badge tone={itemState.tone}>{itemState.label}</Badge>
                       </div>
-                      <p className="truncate text-sm font-bold text-ink">{item.test?.name_ar ?? '—'}</p>
-                      <p className="mt-0.5 truncate text-[10px] text-ink-subtle" dir="ltr">{item.test?.code}</p>
+                      <p className="truncate text-sm font-bold text-ink" dir="ltr">{item.test?.code ?? '—'}</p>
                       <div className="mt-2 flex items-center gap-1 text-[10px]">
                         {device ? <Wifi className="h-3 w-3 text-emerald-600" /> : <WifiOff className="h-3 w-3 text-slate-400" />}
                         <span className="truncate font-semibold text-ink-muted">{device?.code ?? 'لا يوجد جهاز مرتبط'}</span>
@@ -947,7 +946,7 @@ ${sections}
             <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="text-lg font-black text-ink">إدخال النتيجة — {selectedItem.test?.name_ar ?? '—'}</h2>
+                  <h2 className="text-lg font-black text-ink" dir="ltr">إدخال النتيجة — {selectedItem.test?.code ?? '—'}</h2>
                   {selectedItem.source === 'device' ? (
                     <Badge tone="info" dot>مستوردة — بانتظار التوقيع</Badge>
                   ) : null}
@@ -1021,10 +1020,9 @@ ${sections}
                           <td className="text-xs text-ink-subtle">{index + 1}</td>
                           <td>
                             <div className="flex items-center gap-1.5">
-                              <p className="font-bold text-ink">{parameter.name_ar}</p>
+                              <p className="font-bold text-ink" dir="ltr">{parameter.code ?? '—'}</p>
                               {fromDevice ? <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" title="من الجهاز" /> : null}
                             </div>
-                            <p className="text-[10px] text-ink-subtle" dir="ltr">{parameter.code}</p>
                           </td>
                           <td className="text-xs">{parameter.unit ?? '—'}</td>
                           <td className="text-xs">

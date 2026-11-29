@@ -195,7 +195,7 @@ function NewLabOrderModal({ open, onClose }: { open: boolean; onClose: () => voi
                     : prev.filter((id) => id !== test.id))}
                   className="h-4 w-4 accent-scarlet-700"
                 />
-                {test.name_ar} <span className="text-xs text-ink-subtle">({test.code})</span>
+                <span dir="ltr">{test.code}</span>
               </label>
             )
           }) : <p className="text-sm text-ink-subtle">لا توجد فحوصات نشطة. أضف فحوصات من الإعدادات.</p>}

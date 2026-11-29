@@ -176,7 +176,7 @@ export function SampleCollectionWorkspace({ onNewOrder }: { onNewOrder?: () => v
         patientDisplayName(order.patient, locale),
         order.patient?.mrn ?? '',
         order.doctor?.name ?? '',
-        ...(order.items ?? []).map((item) => item.test?.name_ar ?? item.test?.name_en ?? item.test?.code ?? ''),
+        ...(order.items ?? []).map((item) => item.test?.code ?? item.test?.name_ar ?? item.test?.name_en ?? ''),
       ].join(' ').toLowerCase()
 
       return haystack.includes(needle)
@@ -191,13 +191,12 @@ export function SampleCollectionWorkspace({ onNewOrder }: { onNewOrder?: () => v
 
     // One physical sample tube per ordered test: print one barcode per item.
     const labels = items.map((item, index) => {
-      const testName = escapeHtml(item.test?.name_ar ?? item.test?.name_en ?? item.test?.code ?? '—')
-      const testCode = escapeHtml(item.test?.code ?? '—')
+      const testCode = escapeHtml(item.test?.code ?? item.test?.name_ar ?? item.test?.name_en ?? '—')
 
       return `<div class="label">
     <div class="sample">عينة رقم ${value}</div>
     <div class="meta"><span>${patient}</span><span dir="ltr">${mrn}</span></div>
-    <div class="tests">${testName} <span dir="ltr">(${testCode})</span></div>
+    <div class="tests" dir="ltr">${testCode}</div>
     <div class="count">عينة ${index + 1} من ${items.length}</div>
     <div class="barcode">${barcodeSvg(value)}</div>
   </div>`
@@ -468,8 +467,7 @@ ${labels}
                       return (
                         <tr key={item.id}>
                           <td>
-                            <span className="font-semibold">{item.test?.name_ar ?? item.test?.name_en ?? '—'}</span>
-                            <span className="ms-2 font-mono text-[10px] text-ink-subtle" dir="ltr">{item.test?.code}</span>
+                            <span className="font-mono font-semibold" dir="ltr">{item.test?.code ?? '—'}</span>
                           </td>
                           <td>
                             <Badge tone={collected ? 'success' : 'warning'} dot>
@@ -523,7 +521,7 @@ ${labels}
                     className="rounded-xl border border-dashed border-slate-300 p-2.5 text-center"
                   >
                     <p className="truncate text-[11px] font-bold text-ink">
-                      {item.test?.name_ar ?? item.test?.name_en ?? item.test?.code ?? '—'}
+                      {item.test?.code ?? '—'}
                     </p>
                     <p className="mb-1 text-[9px] text-ink-subtle">
                       عينة {index + 1} من {(selectedOrder.items ?? []).length}

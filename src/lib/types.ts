@@ -241,32 +241,22 @@ export interface QueueBoard {
   tickets: QueueTicket[]
 }
 
+export interface PublicQueueTicket {
+  id?: number
+  number: string
+  status: string
+  priority: string
+  called_at?: string | null
+  department_ar?: string
+  department_en?: string
+  doctor?: string
+}
+
 export interface PublicQueueBoard {
   date: string
-  current: {
-    number: string
-    status: string
-    priority: string
-    department_ar?: string
-    department_en?: string
-    doctor?: string
-  } | null
-  called: Array<{
-    number: string
-    status: string
-    priority: string
-    department_ar?: string
-    department_en?: string
-    doctor?: string
-  }>
-  next: Array<{
-    number: string
-    status: string
-    priority: string
-    department_ar?: string
-    department_en?: string
-    doctor?: string
-  }>
+  current: PublicQueueTicket | null
+  called: PublicQueueTicket[]
+  next: PublicQueueTicket[]
   waiting_count: number
 }
 

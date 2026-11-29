@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Activity, Clock, Globe, Megaphone, MonitorPlay, Users } from 'lucide-react'
+import { Activity, Clock, Globe, Megaphone, MonitorPlay, Users, Volume2, VolumeX } from 'lucide-react'
 import { api } from '@/lib/api'
 import type { ApiEnvelope, PublicMeta, PublicQueueBoard } from '@/lib/types'
 import { useLocale } from '@/hooks/useLocale'
@@ -26,6 +26,42 @@ function priorityTone(priority: string) {
   return 'bg-white/10 text-white/80 ring-white/15'
 }
 
+function playAlertTone(context: AudioContext | null) {
+  if (! context) return
+  const oscillator = context.createOscillator()
+  const gain = context.createGain()
+  const start = context.currentTime
+
+  oscillator.type = 'sine'
+  oscillator.frequency.setValueAtTime(880, start)
+  oscillator.frequency.setValueAtTime(1175, start + 0.18)
+  gain.gain.setValueAtTime(0.0001, start)
+  gain.gain.exponentialRampToValueAtTime(0.18, start + 0.03)
+  gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.42)
+
+  oscillator.connect(gain)
+  gain.connect(context.destination)
+  oscillator.start(start)
+  oscillator.stop(start + 0.45)
+}
+
+function speakArabic(text: string) {
+  if (! ('speechSynthesis' in window)) return
+
+  window.speechSynthesis.cancel()
+  const utterance = new SpeechSynthesisUtterance(text)
+  utterance.lang = 'ar-SA'
+  utterance.rate = 0.88
+  utterance.pitch = 1
+  utterance.volume = 1
+
+  const arabicVoice = window.speechSynthesis.getVoices()
+    .find((voice) => voice.lang.toLowerCase().startsWith('ar'))
+  if (arabicVoice) utterance.voice = arabicVoice
+
+  window.speechSynthesis.speak(utterance)
+}
+
 export function DisplayPage() {
   const { t } = useTranslation()
   const locale = useLocale()
@@ -35,6 +71,9 @@ export function DisplayPage() {
 
   const paramBranch = params.branchId ? Number(params.branchId) : null
   const [branchId, setBranchId] = useState<number | null>(paramBranch)
+  const [voiceEnabled, setVoiceEnabled] = useState(() => localStorage.getItem('queue_voice_enabled') === '1')
+  const audioContextRef = useRef<AudioContext | null>(null)
+  const spokenSignatureRef = useRef<string | null>(null)
 
   useEffect(() => {
     setBranchId(params.branchId ? Number(params.branchId) : null)
@@ -87,7 +126,57 @@ export function DisplayPage() {
 
   const current = board?.current ?? null
   const next = board?.next ?? []
-  const calledOthers = (board?.called ?? []).filter((ticket) => ticket.number !== current?.number)
+  const calledOthers = (board?.called ?? []).filter((ticket) => ticket.id !== current?.id)
+
+  const toggleVoice = () => {
+    const enabled = ! voiceEnabled
+    setVoiceEnabled(enabled)
+    localStorage.setItem('queue_voice_enabled', enabled ? '1' : '0')
+
+    if (enabled) {
+      if (typeof AudioContext !== 'undefined' && ! audioContextRef.current) {
+        audioContextRef.current = new AudioContext()
+      }
+      void audioContextRef.current?.resume()
+      playAlertTone(audioContextRef.current)
+      if ('speechSynthesis' in window) {
+        window.speechSynthesis.getVoices()
+        window.speechSynthesis.resume()
+      }
+      spokenSignatureRef.current = null
+    } else if ('speechSynthesis' in window) {
+      window.speechSynthesis.cancel()
+    }
+  }
+
+  useEffect(() => {
+    if (! voiceEnabled || ! current?.id) return
+
+    const signature = `${current.id}:${current.called_at ?? ''}:${current.status}`
+    if (spokenSignatureRef.current === signature) return
+    spokenSignatureRef.current = signature
+
+    const department = current.department_ar ?? current.department_en ?? ''
+    const clinic = current.doctor ? `، عيادة ${current.doctor}` : ''
+    const announcement = `المريض رقم ${current.number} إلى ${department}${clinic}`
+
+    playAlertTone(audioContextRef.current)
+    speakArabic(announcement)
+  }, [
+    voiceEnabled,
+    current?.id,
+    current?.called_at,
+    current?.status,
+    current?.number,
+    current?.department_ar,
+    current?.department_en,
+    current?.doctor,
+    locale,
+  ])
+
+  useEffect(() => () => {
+    if ('speechSynthesis' in window) window.speechSynthesis.cancel()
+  }, [])
 
   const switchBranch = (value: string) => {
     const id = Number(value)
@@ -149,6 +238,23 @@ export function DisplayPage() {
 
             <button
               type="button"
+              onClick={toggleVoice}
+              className={cn(
+                'flex h-10 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold backdrop-blur transition',
+                voiceEnabled
+                  ? 'border-emerald-300/40 bg-emerald-400/20 text-emerald-50'
+                  : 'border-white/15 bg-white/10 text-white/80 hover:bg-white/20',
+              )}
+              title={voiceEnabled ? (locale === 'ar' ? 'إيقاف النداء الصوتي' : 'Disable voice') : (locale === 'ar' ? 'تفعيل النداء الصوتي' : 'Enable voice')}
+            >
+              {voiceEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+              {voiceEnabled
+                ? (locale === 'ar' ? 'الصوت مفعّل' : 'Voice on')
+                : (locale === 'ar' ? 'تفعيل الصوت' : 'Enable voice')}
+            </button>
+
+            <button
+              type="button"
               onClick={() => changeAppLocale(locale === 'ar' ? 'en' : 'ar')}
               className="flex h-10 items-center gap-1.5 rounded-xl border border-white/15 bg-white/10 px-3 text-xs font-bold text-white/80 backdrop-blur transition hover:bg-white/20"
             >
@@ -203,7 +309,7 @@ export function DisplayPage() {
             <div className="mt-8 flex flex-wrap items-center justify-center gap-2">
               {calledOthers.map((ticket) => (
                 <span
-                  key={ticket.number}
+                  key={ticket.id ?? ticket.number}
                   className="flex items-center gap-2 rounded-2xl border border-white/10 bg-white/[0.07] px-4 py-2"
                 >
                   <span className="font-mono text-xl font-bold">{ticket.number}</span>
@@ -231,7 +337,7 @@ export function DisplayPage() {
                 {next.length ? (
                   next.map((ticket, index) => (
                     <div
-                      key={ticket.number}
+                      key={ticket.id ?? ticket.number}
                       className={cn(
                         'flex items-center gap-3 rounded-2xl border px-3.5 py-3 transition',
                         index === 0

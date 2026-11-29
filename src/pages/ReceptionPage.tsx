@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
@@ -8,6 +8,8 @@ import {
   Building2,
   CalendarDays,
   Check,
+  ChevronLeft,
+  ChevronRight,
   CircleDollarSign,
   CreditCard,
   ExternalLink,
@@ -41,7 +43,7 @@ import { Button } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
 import { Field, Input, Select, Textarea } from '@/components/ui/Field'
 import { Modal } from '@/components/ui/Modal'
-import { PageHeader, TableSkeleton } from '@/components/ui/PageHeader'
+import { TableSkeleton } from '@/components/ui/PageHeader'
 import { useAnyPermission, useCurrentUser, useMeta, usePermission } from '@/hooks/useMeta'
 import { api, parseApiError } from '@/lib/api'
 import { useFinance } from '@/lib/finance'
@@ -122,6 +124,12 @@ const toggleId = (values: number[], id: number) =>
   values.includes(id) ? values.filter((value) => value !== id) : [...values, id]
 const itemName = (item: { name_ar?: string | null; name_en?: string | null }, locale: string) =>
   (locale === 'ar' ? item.name_ar : item.name_en || item.name_ar) ?? ''
+
+const itemLabel = (
+  item: { name_ar?: string | null; name_en?: string | null; code?: string | null },
+  locale: string,
+  codeFirst = false,
+) => (codeFirst && item.code ? item.code : itemName(item, locale))
 const moneyNumber = (value: number) => Math.round(value * 100) / 100
 const splitName = (name: string): [string, string] => {
   const parts = name.trim().split(/\s+/).filter(Boolean)
@@ -148,6 +156,7 @@ export function ReceptionPage() {
   const { data: meta } = useMeta()
   const currentUser = useCurrentUser()
   const queryClient = useQueryClient()
+  const departmentsScrollRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     document.documentElement.classList.add('hide-scrollbar')
@@ -483,7 +492,7 @@ export function ReceptionPage() {
         key: discountKey('lab', test.id),
         type: 'lab',
         id: test.id,
-        name: itemName(test, locale),
+        name: itemLabel(test, locale, true),
         price: Number(test.price),
       })
     }
@@ -563,7 +572,9 @@ export function ReceptionPage() {
         : item.type === 'lab' ? 'Lab' : item.type === 'radiology' ? 'Radiology' : 'Service'
       lines.push({
         label: typeLabel,
-        value: item.reference_number ? `${itemName(item, locale)} (${item.reference_number})` : itemName(item, locale),
+        value: item.reference_number
+          ? `${itemLabel(item, locale, item.type === 'lab')} (${item.reference_number})`
+          : itemLabel(item, locale, item.type === 'lab'),
       })
       lines.push({ label: locale === 'ar' ? 'السعر' : 'Price', value: money(Number(item.net_price ?? item.price)) })
       if (item.doctor_name) lines.push({ label: locale === 'ar' ? 'الطبيب' : 'Doctor', value: item.doctor_name })
@@ -950,6 +961,16 @@ export function ReceptionPage() {
     setPatientFormOpen(false)
   }
 
+  const scrollDepartments = (forward: boolean) => {
+    const element = departmentsScrollRef.current
+    if (! element) return
+    const isRtl = getComputedStyle(element).direction === 'rtl'
+    element.scrollBy({
+      left: (forward ? 1 : -1) * (isRtl ? -1 : 1) * 260,
+      behavior: 'smooth',
+    })
+  }
+
   const selectPatient = (group: PatientGroup) => {
     setSelectedPatientId(group.patient.id ?? null)
   }
@@ -1027,6 +1048,7 @@ export function ReceptionPage() {
     items: Array<Service | LabTest | RadiologyStudy>,
     selected: number[],
     toggle: (id: number) => void,
+    codeFirst = false,
   ) => (
     <div className="grid gap-2 sm:grid-cols-2">
       {items.map((item) => {
@@ -1040,7 +1062,7 @@ export function ReceptionPage() {
           >
             <span className="flex items-center gap-2">
               <input type="checkbox" checked={active} onChange={() => toggle(item.id)} className="mt-0.5" />
-              <span className="min-w-0 flex-1 truncate font-semibold text-ink">{itemName(item, locale)}</span>
+              <span className="min-w-0 flex-1 truncate font-semibold text-ink">{itemLabel(item, locale, codeFirst)}</span>
               <span className="shrink-0 font-bold tabular-nums text-scarlet-700">{money(Number(item.price))}</span>
               {active ? <Check className="h-3.5 w-3.5 shrink-0 text-scarlet-700" /> : null}
             </span>
@@ -1115,7 +1137,7 @@ export function ReceptionPage() {
             return (
               <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-extrabold text-ink">{itemName(item, locale)}</p>
+                  <p className="truncate text-sm font-extrabold text-ink">{itemLabel(item, locale, kind === 'lab')}</p>
                   <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-muted">
                     <span className="font-mono">{visit.receipt_number}</span>
                     <Badge tone={visitPatientAmount(visit) <= 0.01 ? 'neutral' : paid ? 'success' : 'warning'} dot>
@@ -1254,17 +1276,17 @@ export function ReceptionPage() {
   )
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden">
-      <div className="sticky top-0 z-20 -mx-1 shrink-0 border-b border-line bg-surface/95 px-1 py-2 shadow-sm backdrop-blur">
-        <PageHeader
-          compact
-          title={t('nav.reception')}
-          subtitle={locale === 'ar'
-            ? 'الأقسام ← المرضى ← الخدمات والفحوصات والأشعة، من نافذة واحدة'
-            : 'Departments → patients → services, lab tests and radiology, all from one window'}
-        />
+    <div className="flex h-full flex-col overflow-hidden">
+      <div className="shrink-0 px-1 pt-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-surface p-2 shadow-sm">
+          <div className="flex items-center gap-2">
+            <span className="grid h-8 w-8 place-items-center rounded-lg bg-scarlet-50 text-scarlet-700">
+              <Ticket className="h-4 w-4" />
+            </span>
+            <h1 className="text-base font-extrabold text-ink">{t('nav.reception')}</h1>
+          </div>
 
-      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-surface p-2 shadow-sm">
+          <div className="flex flex-wrap items-center gap-2">
         <div className="flex min-w-0 items-center gap-3">
           {shiftOpen ? (
             <Button
@@ -1317,26 +1339,50 @@ export function ReceptionPage() {
             </span>
           ) : null}
         </div>
+        </div>
       </div>
 
-      <Card className="mt-2 rounded-xl">
+      <Card className="mt-1.5 rounded-xl">
         <div className="flex items-center justify-between gap-2 border-b border-line bg-surface-muted/30 px-3 py-1.5">
           <div className="flex items-center gap-2">
             <Building2 className="h-4 w-4 text-scarlet-700" />
             <h2 className="text-xs font-extrabold text-ink">{locale === 'ar' ? 'الأقسام المفتوحة' : 'Open departments'}</h2>
             <Badge tone={openDepartments.length > 0 ? 'success' : 'neutral'}>{openDepartments.length}</Badge>
           </div>
-          <button
-            type="button"
-            onClick={() => setDepartmentsModalOpen(true)}
-            disabled={! shiftOpen}
-            title={locale === 'ar' ? 'فتح قسم' : 'Open department'}
-            className="grid h-7 w-7 place-items-center rounded-lg bg-scarlet-800 text-white transition hover:bg-scarlet-900 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            <Unlock className="h-3.5 w-3.5" />
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => scrollDepartments(false)}
+              disabled={! shiftOpen || openDepartments.length < 2}
+              title={locale === 'ar' ? 'الأقسام السابقة' : 'Previous departments'}
+              aria-label={locale === 'ar' ? 'الأقسام السابقة' : 'Previous departments'}
+              className="grid h-7 w-7 place-items-center rounded-lg border border-line text-ink-muted transition hover:bg-surface-muted disabled:opacity-40"
+            >
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => scrollDepartments(true)}
+              disabled={! shiftOpen || openDepartments.length < 2}
+              title={locale === 'ar' ? 'الأقسام التالية' : 'Next departments'}
+              aria-label={locale === 'ar' ? 'الأقسام التالية' : 'Next departments'}
+              className="grid h-7 w-7 place-items-center rounded-lg border border-line text-ink-muted transition hover:bg-surface-muted disabled:opacity-40"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setDepartmentsModalOpen(true)}
+              disabled={! shiftOpen}
+              title={locale === 'ar' ? 'فتح قسم' : 'Open department'}
+              aria-label={locale === 'ar' ? 'فتح قسم' : 'Open department'}
+              className="grid h-7 w-7 place-items-center rounded-lg bg-scarlet-800 text-white transition hover:bg-scarlet-900 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <Unlock className="h-3.5 w-3.5" />
+            </button>
+          </div>
         </div>
-        <div className="hide-scrollbar flex gap-2 overflow-x-auto p-2">
+        <div ref={departmentsScrollRef} className="hide-scrollbar flex gap-2 overflow-x-auto p-1.5">
           {! shiftOpen ? (
             <div className="w-full rounded-lg bg-surface-muted/50 px-3 py-2 text-center text-[11px] font-semibold text-ink-muted">
               {locale === 'ar' ? 'افتح الوردية أولاً لعرض الأقسام.' : 'Open a shift first to show departments.'}
@@ -1450,7 +1496,7 @@ export function ReceptionPage() {
                   {locale === 'ar' ? 'لا يوجد مرضى مسجلون بعد.' : 'No patients registered yet.'}
                 </div>
               ) : (
-                <div className="mt-3 space-y-1.5">
+                <div className="mt-1 space-y-1">
                   {patientGroups.map((group) => {
                     const active = group.patient.id === selectedPatientId
                     const visit = group.visits[0]
@@ -1460,7 +1506,7 @@ export function ReceptionPage() {
                     return (
                       <div
                         key={group.patient.id}
-                        className={`relative rounded-xl border transition ${
+                        className={`relative rounded-lg border transition ${
                           active
                             ? 'border-scarlet-500 bg-scarlet-50 shadow-sm'
                             : 'border-line bg-surface hover:border-scarlet-200'
@@ -1469,20 +1515,20 @@ export function ReceptionPage() {
                         <button
                           type="button"
                           onClick={() => selectPatient(group)}
-                          className="flex w-full items-center gap-3 rounded-xl px-3 py-3 pe-20 text-right"
+                          className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 pe-16 text-right"
                         >
-                          <span className={`grid h-11 w-11 shrink-0 place-items-center rounded-xl text-sm font-extrabold ${
+                          <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg text-xs font-extrabold ${
                             active ? 'bg-scarlet-800 text-white' : 'bg-surface-muted text-scarlet-700'
                           }`}>
                             {String(group.patient.name_ar || group.patient.name_en || '?').slice(0, 1)}
                           </span>
                           <span className="min-w-0 flex-1">
-                            <span className="block truncate text-sm font-extrabold text-ink">{group.patient.name_ar || group.patient.name_en}</span>
-                            <span className="mt-1 block text-xs text-ink-muted">
+                            <span className="block truncate text-xs font-extrabold text-ink">{group.patient.name_ar || group.patient.name_en}</span>
+                            <span className="mt-0.5 block truncate text-[10px] text-ink-muted">
                               {group.patient.mrn ?? '—'} · {group.patient.phone ?? '—'} · {locale === 'ar' ? 'عمر' : 'Age'} {group.patient.age ?? '—'}
                             </span>
-                            <span className="mt-1 flex items-center gap-1 text-[11px] font-bold text-scarlet-700">
-                              <Ticket className="h-3.5 w-3.5" />
+                            <span className="mt-0.5 flex items-center gap-1 text-[10px] font-bold text-scarlet-700">
+                              <Ticket className="h-3 w-3" />
                               {queueLabel}
                               <span className="font-semibold text-ink-muted">
                                 {next
@@ -1495,15 +1541,16 @@ export function ReceptionPage() {
                           </span>
                           <Badge tone={next ? 'success' : 'info'}>{queueLabel}</Badge>
                         </button>
-                        <div className="absolute end-2 top-2 flex items-center gap-1">
+                        <div className="absolute end-1 top-1 flex items-center gap-0.5">
                           {canUpdatePatient ? (
                             <button
                               type="button"
                               onClick={() => openPatientEdit(group)}
                               title={locale === 'ar' ? 'تعديل بيانات المريض' : 'Edit patient details'}
-                              className="grid h-8 w-8 place-items-center rounded-lg text-ink-muted transition hover:bg-scarlet-50 hover:text-scarlet-700"
+                              aria-label={locale === 'ar' ? 'تعديل بيانات المريض' : 'Edit patient details'}
+                              className="grid h-7 w-7 place-items-center rounded-lg text-ink-muted transition hover:bg-scarlet-50 hover:text-scarlet-700"
                             >
-                              <Pencil className="h-4 w-4" />
+                              <Pencil className="h-3.5 w-3.5" />
                             </button>
                           ) : null}
                           {canCallQueue && next && visit.queue_ticket_id ? (
@@ -1512,9 +1559,10 @@ export function ReceptionPage() {
                               onClick={() => callQueueMutation.mutate(visit)}
                               disabled={callQueueMutation.isPending}
                               title={locale === 'ar' ? 'نداء المريض على شاشة الانتظار' : 'Call patient on waiting screen'}
-                              className="grid h-8 w-8 place-items-center rounded-lg bg-success-50 text-success-700 transition hover:bg-success-100 disabled:opacity-50"
+                              aria-label={locale === 'ar' ? 'نداء المريض على شاشة الانتظار' : 'Call patient on waiting screen'}
+                              className="grid h-7 w-7 place-items-center rounded-lg bg-success-50 text-success-700 transition hover:bg-success-100 disabled:opacity-50"
                             >
-                              <Bell className="h-4 w-4" />
+                              <Bell className="h-3.5 w-3.5" />
                             </button>
                           ) : null}
                         </div>
@@ -2070,7 +2118,7 @@ export function ReceptionPage() {
             <Search className="pointer-events-none absolute inset-y-0 start-3 my-auto h-3.5 w-3.5 text-ink-subtle" />
             <Input value={addSearch} onChange={(event) => setAddSearch(event.target.value)} placeholder={locale === 'ar' ? 'ابحث...' : 'Search...'} className="h-9 ps-8 text-xs" />
           </div>
-          {selectableList(filteredCatalog, selectedCatalogIds, toggleCatalogId)}
+          {selectableList(filteredCatalog, selectedCatalogIds, toggleCatalogId, addKind === 'lab')}
 
           {draftItems.length > 0 ? (
             <div className="rounded-xl border border-line bg-surface-muted/30 p-3">
@@ -2167,7 +2215,7 @@ export function ReceptionPage() {
         {actionTarget ? (
           <div className="space-y-3">
             <p className="rounded-xl bg-surface-muted/50 px-3 py-2 text-xs font-bold text-ink">
-              {itemName(actionTarget.item, locale)} · {actionTarget.visit.receipt_number}
+              {itemLabel(actionTarget.item, locale, actionTarget.item.type === 'lab')} · {actionTarget.visit.receipt_number}
             </p>
 
             {actionTarget.mode === 'payment' ? (
@@ -2318,7 +2366,7 @@ export function ReceptionPage() {
         {deleteTarget ? (
           <div className="space-y-2">
             <p className="rounded-xl bg-surface-muted/50 px-3 py-2 text-xs font-bold text-ink">
-              {itemName(deleteTarget.item, locale)} · {deleteTarget.visit.receipt_number}
+              {itemLabel(deleteTarget.item, locale, deleteTarget.item.type === 'lab')} · {deleteTarget.visit.receipt_number}
             </p>
             {deleteTarget.visit.payment_number || deleteTarget.visit.payments?.length ? (
               <Button

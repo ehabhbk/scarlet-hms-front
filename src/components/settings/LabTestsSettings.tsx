@@ -12,7 +12,6 @@ import type { ApiEnvelope, LabTest, LabTestParameter } from '@/lib/types'
 
 type TestForm = {
   code: string
-  name_ar: string
   name_en: string
   category: string
   unit: string
@@ -26,7 +25,6 @@ type ParamRow = {
   key: string
   id?: number
   code: string
-  name_ar: string
   name_en: string
   unit: string
   reference_range: string
@@ -36,25 +34,25 @@ type ParamRow = {
 
 const unitGroups = [
   {
-    label: 'Hematology',
+    label: 'أمراض الدم',
     units: ['10^9/L', '10^12/L', 'g/dL', '%', 'fL', 'pg', '/µL', 'cells/µL', 'mm³'],
   },
   {
-    label: 'Chemistry',
+    label: 'الكيمياء',
     units: ['mg/dL', 'mg/L', 'g/L', 'mmol/L', 'µmol/L', 'U/L', 'IU/L', 'mEq/L', 'mIU/L', 'ng/mL', 'µg/mL', 'µg/dL', 'pg/mL', 'nmol/L', 'mg/24h', 'g/24h', 'mmol/24h'],
   },
   {
-    label: 'Urine & stool',
+    label: 'البول والبراز',
     units: ['pH', 'SG', 'cells/HPF', 'casts/HPF', 'mg/dL', 'mmol/L', 'mL', 'Negative/Positive'],
   },
   {
-    label: 'Other',
+    label: 'أخرى',
     units: ['ratio', 'index', 's', 'min', 'h', '°C', 'kg', 'cm', 'mL', 'L', 'OSM/kg', 'IU/mL', 'mAU/mL'],
   },
 ]
 
 const emptyTest: TestForm = {
-  code: '', name_ar: '', name_en: '', category: '', unit: '', reference_range: '',
+  code: '', name_en: '', category: '', unit: '', reference_range: '',
   default_value: '', price: '0', is_active: true,
 }
 
@@ -62,7 +60,6 @@ const newRow = (param?: LabTestParameter): ParamRow => ({
   key: `row-${param?.id ?? Date.now()}-${Math.random().toString(36).slice(2)}`,
   id: param?.id,
   code: param?.code ?? '',
-  name_ar: param?.name_ar ?? '',
   name_en: param?.name_en ?? '',
   unit: param?.unit ?? '',
   reference_range: param?.reference_range ?? '',
@@ -129,7 +126,7 @@ export function LabTestsSettings() {
       const nameEn = form.name_en.trim()
       const payload = {
         code: form.code.trim(),
-        name_ar: form.name_ar.trim() || nameEn,
+        name_ar: nameEn,
         name_en: nameEn || null,
         category: form.category.trim() || null,
         unit: form.unit || null,
@@ -148,11 +145,11 @@ export function LabTestsSettings() {
       }
 
       for (const [index, row] of rows.entries()) {
-        if (! row.code.trim() && ! row.name_en.trim() && ! row.name_ar.trim()) continue
+        if (! row.code.trim() && ! row.name_en.trim()) continue
         const nameEnValue = row.name_en.trim()
         const rowPayload = {
           code: row.code.trim(),
-          name_ar: row.name_ar.trim() || nameEnValue,
+          name_ar: nameEnValue,
           name_en: nameEnValue || null,
           unit: row.unit || null,
           reference_range: row.reference_range.trim() || null,
@@ -185,7 +182,6 @@ export function LabTestsSettings() {
     setEditing(test)
     setForm({
       code: test.code,
-      name_ar: test.name_ar,
       name_en: test.name_en ?? '',
       category: test.category ?? '',
       unit: test.unit ?? '',
@@ -218,13 +214,13 @@ export function LabTestsSettings() {
           <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-subtle" />
           <Input
             className="ps-9"
-            placeholder="Search by test name or code..."
+            placeholder="ابحث باسم الفحص أو الكود..."
             value={search}
             onChange={(event) => setSearch(event.target.value)}
           />
         </div>
         <Button onClick={openCreator}>
-          <Plus className="h-4 w-4" /> Add test
+          <Plus className="h-4 w-4" /> إضافة فحص
         </Button>
       </div>
 
@@ -233,14 +229,14 @@ export function LabTestsSettings() {
           <table className="data-table">
             <thead>
               <tr>
-                <th>Code</th><th>Test</th><th>Category</th><th>Price</th>
-                <th>Unit</th><th>Reference</th><th>Default</th><th>Status</th><th>Actions</th>
+                <th>الكود</th><th>الفحص</th><th>الفئة</th><th>السعر</th>
+                <th>الوحدة</th><th>المدى الطبيعي</th><th>القيمة الافتراضية</th><th>الحالة</th><th>الإجراءات</th>
               </tr>
             </thead>
             <tbody>
               {rowsData.map((test) => (
                 <tr key={test.id}>
-                  <td className="font-mono text-xs">{test.code}</td>
+                  <td className="font-mono text-xs" dir="ltr">{test.code}</td>
                   <td className="font-semibold">{test.name_en || test.name_ar}</td>
                   <td>{test.category ?? '—'}</td>
                   <td>{test.price}</td>
@@ -249,7 +245,7 @@ export function LabTestsSettings() {
                   <td>{test.default_value ?? '—'}</td>
                   <td>
                     <Badge tone={test.is_active ? 'success' : 'neutral'} dot>
-                      {test.is_active ? 'Active' : 'Inactive'}
+                      {test.is_active ? 'نشط' : 'غير نشط'}
                     </Badge>
                   </td>
                   <td>
@@ -257,7 +253,8 @@ export function LabTestsSettings() {
                       <button
                         type="button"
                         onClick={() => openEditor(test)}
-                        title="Edit test and parameters"
+                        title="تعديل الفحص والباراميترات"
+                        aria-label="تعديل الفحص والباراميترات"
                         className="rounded-lg p-2 text-scarlet-700 transition hover:bg-scarlet-50"
                       >
                         <Pencil className="h-4 w-4" />
@@ -265,7 +262,8 @@ export function LabTestsSettings() {
                       <button
                         type="button"
                         onClick={() => deleteMutation.mutate(test.id)}
-                        title="Delete test"
+                        title="حذف الفحص"
+                        aria-label="حذف الفحص"
                         className="rounded-lg p-2 text-danger-600 transition hover:bg-danger-50"
                       >
                         <Trash2 className="h-4 w-4" />
@@ -276,34 +274,33 @@ export function LabTestsSettings() {
               ))}
             </tbody>
           </table>
-        ) : <EmptyState icon={FlaskConical} title="No tests yet" description="Use “Add test” to create the first laboratory test." />}
+        ) : <EmptyState icon={FlaskConical} title="لا توجد فحوصات بعد" description="استخدم «إضافة فحص» لإنشاء أول فحص مختبر." />}
       </div>
 
       <Modal
         open={open}
         onClose={closeModal}
-        title={editing ? `Edit test: ${editing.name_en || editing.name_ar}` : 'Add laboratory test'}
+        title={editing ? `تعديل الفحص: ${editing.name_en || editing.name_ar}` : 'إضافة فحص مختبر'}
         size="2xl"
         footer={
           <>
-            <Button variant="outline" onClick={closeModal}>Cancel</Button>
-            <Button loading={saveMutation.isPending} onClick={() => saveMutation.mutate()}>Save</Button>
+            <Button variant="outline" onClick={closeModal}>إلغاء</Button>
+            <Button loading={saveMutation.isPending} onClick={() => saveMutation.mutate()}>حفظ</Button>
           </>
         }
       >
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <Field label="Code" required><Input value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} /></Field>
-          <Field label="Test name (English)" required><Input value={form.name_en} onChange={(e) => setForm({ ...form, name_en: e.target.value })} /></Field>
-          <Field label="Arabic name (optional)"><Input value={form.name_ar} onChange={(e) => setForm({ ...form, name_ar: e.target.value })} /></Field>
-          <Field label="Category"><Input value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} placeholder="chemistry / hematology..." /></Field>
-          <Field label="Unit"><UnitSelect value={form.unit} onChange={(unit) => setForm({ ...form, unit })} /></Field>
-          <Field label="Reference range"><Input value={form.reference_range} onChange={(e) => setForm({ ...form, reference_range: e.target.value })} placeholder="12 - 16" /></Field>
-          <Field label="Default value"><Input value={form.default_value} onChange={(e) => setForm({ ...form, default_value: e.target.value })} placeholder="e.g. 0 / Negative" /></Field>
-          <Field label="Price"><Input type="number" min="0" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} /></Field>
-          <Field label="Status">
+          <Field label="الكود" required><Input dir="ltr" value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} /></Field>
+          <Field label="اسم الفحص (بالإنجليزية)" required><Input dir="ltr" value={form.name_en} onChange={(e) => setForm({ ...form, name_en: e.target.value })} /></Field>
+          <Field label="الفئة"><Input dir="ltr" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} placeholder="chemistry / hematology..." /></Field>
+          <Field label="الوحدة"><UnitSelect value={form.unit} onChange={(unit) => setForm({ ...form, unit })} /></Field>
+          <Field label="المدى الطبيعي"><Input dir="ltr" value={form.reference_range} onChange={(e) => setForm({ ...form, reference_range: e.target.value })} placeholder="12 - 16" /></Field>
+          <Field label="القيمة الافتراضية"><Input dir="ltr" value={form.default_value} onChange={(e) => setForm({ ...form, default_value: e.target.value })} placeholder="مثال: 0 / Negative" /></Field>
+          <Field label="السعر"><Input type="number" min="0" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} /></Field>
+          <Field label="الحالة">
             <Select value={form.is_active ? 'active' : 'inactive'} onChange={(e) => setForm({ ...form, is_active: e.target.value === 'active' })}>
-              <option value="active">Active</option>
-              <option value="inactive">Inactive</option>
+              <option value="active">نشط</option>
+              <option value="inactive">غير نشط</option>
             </Select>
           </Field>
         </div>
@@ -311,11 +308,11 @@ export function LabTestsSettings() {
         <div className="mt-5">
           <div className="mb-2 flex items-center justify-between gap-2">
             <div>
-              <h3 className="text-sm font-extrabold text-ink">Parameters</h3>
-              <p className="text-[11px] text-ink-muted">Edit in this window; changes are saved with the test.</p>
+              <h3 className="text-sm font-extrabold text-ink">الباراميترات</h3>
+              <p className="text-[11px] text-ink-muted">تعدّلها من هذه النافذة، ويتم حفظها مع الفحص.</p>
             </div>
             <Button size="sm" variant="outline" onClick={() => setRows((current) => [...current, newRow()])}>
-              <Plus className="h-4 w-4" /> Add parameter
+              <Plus className="h-4 w-4" /> إضافة برميتر
             </Button>
           </div>
 
@@ -324,18 +321,18 @@ export function LabTestsSettings() {
               <table className="data-table">
                 <thead>
                   <tr>
-                    <th>Code</th><th>Name (English)</th><th>Unit</th><th>Reference</th>
-                    <th>Default</th><th>Order</th><th aria-label="Actions" />
+                    <th>الكود</th><th>الاسم (بالإنجليزية)</th><th>الوحدة</th><th>المدى الطبيعي</th>
+                    <th>القيمة الافتراضية</th><th>الترتيب</th><th aria-label="الإجراءات" />
                   </tr>
                 </thead>
                 <tbody>
                   {rows.map((row, index) => (
                     <tr key={row.key}>
-                      <td><Input className="h-8" value={row.code} onChange={(e) => setRows((current) => current.map((item) => item.key === row.key ? { ...item, code: e.target.value } : item))} /></td>
-                      <td><Input className="h-8" value={row.name_en} placeholder="e.g. Hemoglobin" onChange={(e) => setRows((current) => current.map((item) => item.key === row.key ? { ...item, name_en: e.target.value } : item))} /></td>
+                      <td><Input className="h-8" dir="ltr" value={row.code} onChange={(e) => setRows((current) => current.map((item) => item.key === row.key ? { ...item, code: e.target.value } : item))} /></td>
+                      <td><Input className="h-8" dir="ltr" value={row.name_en} placeholder="مثال: Hemoglobin" onChange={(e) => setRows((current) => current.map((item) => item.key === row.key ? { ...item, name_en: e.target.value } : item))} /></td>
                       <td><UnitSelect value={row.unit} onChange={(unit) => setRows((current) => current.map((item) => item.key === row.key ? { ...item, unit } : item))} /></td>
-                      <td><Input className="h-8" value={row.reference_range} onChange={(e) => setRows((current) => current.map((item) => item.key === row.key ? { ...item, reference_range: e.target.value } : item))} /></td>
-                      <td><Input className="h-8" value={row.default_value} onChange={(e) => setRows((current) => current.map((item) => item.key === row.key ? { ...item, default_value: e.target.value } : item))} /></td>
+                      <td><Input className="h-8" dir="ltr" value={row.reference_range} onChange={(e) => setRows((current) => current.map((item) => item.key === row.key ? { ...item, reference_range: e.target.value } : item))} /></td>
+                      <td><Input className="h-8" dir="ltr" value={row.default_value} onChange={(e) => setRows((current) => current.map((item) => item.key === row.key ? { ...item, default_value: e.target.value } : item))} /></td>
                       <td><Input className="h-8 w-16" type="number" value={row.sort_order || String(index + 1)} onChange={(e) => setRows((current) => current.map((item) => item.key === row.key ? { ...item, sort_order: e.target.value } : item))} /></td>
                       <td>
                         <button
@@ -344,7 +341,8 @@ export function LabTestsSettings() {
                             if (row.id) setRemovedIds((current) => [...current, row.id as number])
                             setRows((current) => current.filter((item) => item.key !== row.key))
                           }}
-                          title="Remove parameter"
+                          title="حذف البرميتر"
+                          aria-label="حذف البرميتر"
                           className="rounded-lg p-2 text-danger-600 transition hover:bg-danger-50"
                         >
                           <Trash2 className="h-4 w-4" />
@@ -356,8 +354,8 @@ export function LabTestsSettings() {
               </table>
             ) : (
               <div className="flex items-center justify-between gap-3 px-4 py-6 text-xs text-ink-muted">
-                <span>No parameters yet.</span>
-                <Button size="sm" variant="outline" onClick={() => setRows([newRow()])}><Plus className="h-4 w-4" /> Add first parameter</Button>
+                <span>لا توجد باراميترات بعد.</span>
+                <Button size="sm" variant="outline" onClick={() => setRows([newRow()])}><Plus className="h-4 w-4" /> إضافة أول برميتر</Button>
               </div>
             )}
           </div>
