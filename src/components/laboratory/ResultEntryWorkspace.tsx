@@ -867,11 +867,22 @@ ${sections}
             </div>
             <div>
               <p className="text-[10px] text-white/60">بطاقة المريض والتسجيل</p>
-              <p className="text-base font-black">{patientDisplayName(selectedOrder.patient, locale)}</p>
+              <div className="mt-0.5 flex flex-wrap items-center gap-2">
+                <p className="text-base font-black">{patientDisplayName(selectedOrder.patient, locale)}</p>
+                <span
+                  className="rounded-lg bg-amber-400/15 px-2.5 py-1 text-2xl font-black leading-none text-amber-300 ring-1 ring-amber-300/40"
+                  dir="ltr"
+                  title="رقم التسجيل"
+                >
+                  {sampleReference(selectedOrder)}
+                </span>
+                <span className="text-[10px] font-bold text-amber-200/80">رقم التسجيل</span>
+              </div>
             </div>
           </div>
-          <div className="flex flex-wrap gap-2 text-[11px]">
-            <span className="rounded-full bg-white/10 px-2.5 py-1">{selectedOrder.doctor?.name ?? '—'}</span>
+          <div className="flex flex-col items-start gap-0.5 text-start">
+            <span className="text-[10px] text-white/60">الطبيب</span>
+            <span className="text-sm font-black text-sky-200">{selectedOrder.doctor?.name ?? '—'}</span>
           </div>
         </div>
 
