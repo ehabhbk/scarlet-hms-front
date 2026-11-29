@@ -59,21 +59,18 @@ type PatientForm = {
   insurance_provider_id: string
 }
 
-type ExtraForm = { payment_method_id: string; notes: string }
+type AddKind = 'service' | 'lab' | 'radiology'
 type DiscountInput = { type: 'percent' | 'amount'; value: string }
-type DiscountKind = 'service' | 'lab' | 'radiology'
 type CatalogKind = 'services' | 'lab-tests' | 'radiology-studies'
 type CatalogForm = { name_ar: string; name_en: string; price: string; code: string }
-type WorkspaceTab = 'services' | 'tests'
+type PaymentRow = { key: string; payment_method_id: string; amount: string }
 
-type SelectedItem = {
+type DraftItem = {
   key: string
-  type: DiscountKind
+  type: AddKind
   id: number
   name: string
   price: number
-  doctor_id: string
-  nurse_id: string
 }
 
 type PatientGroup = {
@@ -92,16 +89,24 @@ const emptyPatient: PatientForm = {
   insurance_provider_id: '',
 }
 
-const emptyExtra: ExtraForm = { payment_method_id: '', notes: '' }
 const emptyCatalog: CatalogForm = { name_ar: '', name_en: '', price: '', code: '' }
-
-const discountKey = (type: DiscountKind, id: number) => `${type}-${id}`
-
+const discountKey = (type: AddKind, id: number) => `${type}-${id}`
 const toggleId = (values: number[], id: number) =>
   values.includes(id) ? values.filter((value) => value !== id) : [...values, id]
-
 const itemName = (item: { name_ar?: string | null; name_en?: string | null }, locale: string) =>
   (locale === 'ar' ? item.name_ar : item.name_en || item.name_ar) ?? ''
+const moneyNumber = (value: number) => Math.round(value * 100) / 100
+const newPaymentRow = (methodId = ''): PaymentRow => ({
+  key: `pay-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+  payment_method_id: methodId,
+  amount: '',
+})
+
+const sectionMeta: Record<AddKind, { labelAr: string; labelEn: string; icon: typeof Stethoscope }> = {
+  service: { labelAr: 'الخدمات', labelEn: 'Services', icon: Stethoscope },
+  lab: { labelAr: 'الفحوصات المختبرية', labelEn: 'Laboratory tests', icon: FlaskConical },
+  radiology: { labelAr: 'الأشعة والموجات', labelEn: 'Radiology & ultrasound', icon: ScanLine },
+}
 
 export function ReceptionPage() {
   const { t } = useTranslation()
@@ -119,24 +124,26 @@ export function ReceptionPage() {
   const [patientFormOpen, setPatientFormOpen] = useState(false)
   const [patientForm, setPatientForm] = useState<PatientForm>(emptyPatient)
   const [selectedPatientId, setSelectedPatientId] = useState<number | null>(null)
-  const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>('services')
-  const [extraForm, setExtraForm] = useState<ExtraForm>(emptyExtra)
+
+  const [addKind, setAddKind] = useState<AddKind | null>(null)
   const [serviceIds, setServiceIds] = useState<number[]>([])
   const [labIds, setLabIds] = useState<number[]>([])
   const [studyIds, setStudyIds] = useState<number[]>([])
-  const [assignments, setAssignments] = useState<Record<number, { doctor_id: string; nurse_id: string }>>({})
-  const [discountInputs, setDiscountInputs] = useState<Record<string, DiscountInput>>({})
-  const [serviceSearch, setServiceSearch] = useState('')
-  const [labSearch, setLabSearch] = useState('')
-  const [studySearch, setStudySearch] = useState('')
+  const [doctorId, setDoctorId] = useState('')
+  const [nurseIds, setNurseIds] = useState<number[]>([])
+  const [discounts, setDiscounts] = useState<Record<string, DiscountInput>>({})
+  const [paymentRows, setPaymentRows] = useState<PaymentRow[]>([newPaymentRow()])
+  const [notes, setNotes] = useState('')
+  const [printAfterCharge, setPrintAfterCharge] = useState(false)
+  const [addSearch, setAddSearch] = useState('')
+
   const [shiftForm, setShiftForm] = useState({ opening_balance: '', notes: '' })
   const [catalogKind, setCatalogKind] = useState<CatalogKind>('services')
   const [catalogForm, setCatalogForm] = useState<CatalogForm>(emptyCatalog)
   const [catalogOpen, setCatalogOpen] = useState(false)
   const [editTarget, setEditTarget] = useState<ItemTarget | null>(null)
-  const [editForm, setEditForm] = useState({ doctor_id: '', nurse_id: '', discount_type: 'percent', discount_value: '' })
-  const [deleteItemTarget, setDeleteItemTarget] = useState<ItemTarget | null>(null)
-  const [deletePaymentTarget, setDeletePaymentTarget] = useState<ReceptionVisit | null>(null)
+  const [editForm, setEditForm] = useState({ doctor_id: '', nurse_ids: [] as number[], discount_type: 'percent', discount_value: '' })
+  const [deleteTarget, setDeleteTarget] = useState<ItemTarget | null>(null)
 
   const settingValue = (key: string): unknown => {
     const setting = meta?.settings.find((item) => item.key === key)
@@ -231,19 +238,15 @@ export function ReceptionPage() {
     enabled: Boolean(selectedDepartmentId),
   })
 
-  const patientVisitsQuery = useQuery({
-    queryKey: ['reception-visits', 'department', activeShiftId, selectedDepartmentId],
+  const shiftVisitsQuery = useQuery({
+    queryKey: ['reception-visits', 'shift', activeShiftId],
     queryFn: async () => {
       const { data } = await api.get<ApiEnvelope<ReceptionVisit[]>>('/reception/visits', {
-        params: {
-          shift_id: activeShiftId ?? undefined,
-          department_id: Number(selectedDepartmentId),
-          per_page: 100,
-        },
+        params: { shift_id: activeShiftId ?? undefined, per_page: 100 },
       })
       return data.data
     },
-    enabled: Boolean(activeShiftId && selectedDepartmentId),
+    enabled: Boolean(activeShiftId),
   })
 
   const departments = departmentsQuery.data ?? []
@@ -258,9 +261,25 @@ export function ReceptionPage() {
   const doctors = staff.filter((member) => member.roles.some((role) => role.name !== 'nurse'))
   const nurses = staff.filter((member) => member.roles.some((role) => role.name === 'nurse'))
 
+  const shiftVisits = shiftVisitsQuery.data ?? []
+
+  const patientCounts = useMemo(() => {
+    const counts = new Map<number, Set<number>>()
+    for (const visit of shiftVisits) {
+      const departmentId = visit.department?.id
+      const patientId = visit.patient?.id
+      if (! departmentId || ! patientId) continue
+      const set = counts.get(departmentId) ?? new Set<number>()
+      set.add(patientId)
+      counts.set(departmentId, set)
+    }
+    return counts
+  }, [shiftVisits])
+
   const patientGroups = useMemo<PatientGroup[]>(() => {
     const byPatient = new Map<number, PatientGroup>()
-    for (const visit of patientVisitsQuery.data ?? []) {
+    for (const visit of shiftVisits) {
+      if (Number(selectedDepartmentId) && visit.department?.id !== Number(selectedDepartmentId)) continue
       const patientId = visit.patient?.id
       if (! patientId) continue
       const group = byPatient.get(patientId) ?? { patient: visit.patient, visits: [] }
@@ -268,13 +287,13 @@ export function ReceptionPage() {
       byPatient.set(patientId, group)
     }
     return [...byPatient.values()].sort((a, b) => b.visits[0].id - a.visits[0].id)
-  }, [patientVisitsQuery.data])
+  }, [shiftVisits, selectedDepartmentId])
 
   const selectedGroup = patientGroups.find((group) => group.patient.id === selectedPatientId) ?? null
   const selectedPatientVisits = selectedGroup?.visits ?? []
 
-  const selectedItems = useMemo<SelectedItem[]>(() => {
-    const result: SelectedItem[] = []
+  const draftItems = useMemo<DraftItem[]>(() => {
+    const result: DraftItem[] = []
     for (const service of services) {
       if (! serviceIds.includes(service.id)) continue
       result.push({
@@ -283,8 +302,6 @@ export function ReceptionPage() {
         id: service.id,
         name: itemName(service, locale),
         price: Number(service.price),
-        doctor_id: assignments[service.id]?.doctor_id ?? '',
-        nurse_id: assignments[service.id]?.nurse_id ?? '',
       })
     }
     for (const test of labTests) {
@@ -295,8 +312,6 @@ export function ReceptionPage() {
         id: test.id,
         name: itemName(test, locale),
         price: Number(test.price),
-        doctor_id: '',
-        nurse_id: '',
       })
     }
     for (const study of studies) {
@@ -307,44 +322,41 @@ export function ReceptionPage() {
         id: study.id,
         name: itemName(study, locale),
         price: Number(study.price),
-        doctor_id: '',
-        nurse_id: '',
       })
     }
     return result
-  }, [services, labTests, studies, serviceIds, labIds, studyIds, assignments, locale])
+  }, [services, labTests, studies, serviceIds, labIds, studyIds, locale])
 
-  const discountAmountFor = (item: SelectedItem) => {
-    const input = discountInputs[item.key]
+  const discountAmountFor = (item: DraftItem) => {
+    const input = discounts[item.key]
     if (! input || input.value === '') return 0
     const value = Number(input.value)
     if (! Number.isFinite(value) || value < 0) return 0
     const amount = input.type === 'percent' ? (item.price * value) / 100 : value
-    return Math.min(item.price, Math.max(0, amount))
+    return moneyNumber(Math.min(item.price, Math.max(0, amount)))
   }
 
-  const selectedGross = selectedItems.reduce((sum, item) => sum + item.price, 0)
-  const selectedDiscount = selectedItems.reduce((sum, item) => sum + discountAmountFor(item), 0)
-  const selectedNet = selectedGross - selectedDiscount
+  const draftGross = moneyNumber(draftItems.reduce((sum, item) => sum + item.price, 0))
+  const draftDiscount = moneyNumber(draftItems.reduce((sum, item) => sum + discountAmountFor(item), 0))
+  const draftNet = moneyNumber(draftGross - draftDiscount)
+  const coveragePercent = providers.find((provider) => provider.id === selectedGroup?.patient.insurance_provider_id)?.coverage_percent ?? 0
+  const patientShare = moneyNumber(draftNet - (draftNet * Math.min(Math.max(Number(coveragePercent), 0), 100)) / 100)
+  const paidTotal = moneyNumber(paymentRows.reduce((sum, row) => sum + (Number(row.amount) || 0), 0))
 
-  const filteredServices = services.filter((service) => {
-    const needle = serviceSearch.trim().toLowerCase()
-    return ! needle || `${service.name_ar} ${service.name_en ?? ''} ${service.code ?? ''}`.toLowerCase().includes(needle)
-  })
-  const filteredLabTests = labTests.filter((test) => {
-    const needle = labSearch.trim().toLowerCase()
-    return ! needle || `${test.name_ar} ${test.name_en ?? ''} ${test.code ?? ''}`.toLowerCase().includes(needle)
-  })
-  const filteredStudies = studies.filter((study) => {
-    const needle = studySearch.trim().toLowerCase()
-    return ! needle || `${study.name_ar} ${study.name_en ?? ''} ${study.code ?? ''}`.toLowerCase().includes(needle)
+  const catalogItems = addKind === 'service' ? services : addKind === 'lab' ? labTests : studies
+  const selectedCatalogIds = addKind === 'service' ? serviceIds : addKind === 'lab' ? labIds : studyIds
+  const toggleCatalogId = (id: number) => {
+    if (addKind === 'service') setServiceIds((current) => toggleId(current, id))
+    if (addKind === 'lab') setLabIds((current) => toggleId(current, id))
+    if (addKind === 'radiology') setStudyIds((current) => toggleId(current, id))
+  }
+  const filteredCatalog = catalogItems.filter((item) => {
+    const needle = addSearch.trim().toLowerCase()
+    return ! needle || `${item.name_ar} ${item.name_en ?? ''} ${item.code ?? ''}`.toLowerCase().includes(needle)
   })
 
   const assignedItems = selectedPatientVisits.flatMap((visit) =>
     (visit.items ?? []).map((item) => ({ item, visit })),
-  )
-  const visibleAssignedItems = assignedItems.filter(({ item }) =>
-    workspaceTab === 'services' ? item.type === 'service' : item.type !== 'service',
   )
 
   const canEditVisit = (visit: ReceptionVisit) => Boolean(visit.is_editable) && canManage
@@ -365,13 +377,13 @@ export function ReceptionPage() {
     setServiceIds([])
     setLabIds([])
     setStudyIds([])
-    setAssignments({})
-    setDiscountInputs({})
-    setExtraForm({ ...emptyExtra, payment_method_id: methods[0] ? String(methods[0].id) : '' })
-    setServiceSearch('')
-    setLabSearch('')
-    setStudySearch('')
-    setWorkspaceTab('services')
+    setDoctorId('')
+    setNurseIds([])
+    setDiscounts({})
+    setPaymentRows([newPaymentRow(methods[0] ? String(methods[0].id) : '')])
+    setNotes('')
+    setPrintAfterCharge(false)
+    setAddSearch('')
   }
 
   const printReceipt = (visit: ReceptionVisit) => {
@@ -380,35 +392,26 @@ export function ReceptionPage() {
         label: locale === 'ar' ? 'اسم المريض' : 'Patient',
         value: locale === 'ar' ? visit.patient_name : visit.patient.name_en || visit.patient.name_ar,
       },
-      {
-        label: locale === 'ar' ? 'القسم' : 'Department',
-        value: itemName(visit.department, locale),
-      },
+      { label: locale === 'ar' ? 'القسم' : 'Department', value: itemName(visit.department, locale) },
       { label: locale === 'ar' ? 'رقم الدور' : 'Queue number', value: visit.queue_label, strong: true },
     ]
 
-    if (visit.items?.length) {
-      for (const item of visit.items) {
-        const typeLabel = locale === 'ar'
-          ? item.type === 'lab' ? 'فحص' : item.type === 'radiology' ? 'أشعة' : 'خدمة'
-          : item.type === 'lab' ? 'Lab' : item.type === 'radiology' ? 'Radiology' : 'Service'
-        lines.push({
-          label: typeLabel,
-          value: item.reference_number ? `${itemName(item, locale)} (${item.reference_number})` : itemName(item, locale),
-        })
-        lines.push({
-          label: locale === 'ar' ? 'السعر' : 'Price',
-          value: money(Number(item.net_price ?? item.price)),
-        })
-        if (item.doctor_name) lines.push({ label: locale === 'ar' ? 'الطبيب' : 'Doctor', value: item.doctor_name })
-        if (item.nurse_name) lines.push({ label: locale === 'ar' ? 'الممرض' : 'Nurse', value: item.nurse_name })
-        if (Number(item.discount_amount) > 0) {
-          lines.push({ label: locale === 'ar' ? 'الخصم' : 'Discount', value: money(Number(item.discount_amount)) })
-        }
+    for (const item of visit.items ?? []) {
+      const typeLabel = locale === 'ar'
+        ? item.type === 'lab' ? 'فحص' : item.type === 'radiology' ? 'أشعة/موجات' : 'خدمة'
+        : item.type === 'lab' ? 'Lab' : item.type === 'radiology' ? 'Radiology' : 'Service'
+      lines.push({
+        label: typeLabel,
+        value: item.reference_number ? `${itemName(item, locale)} (${item.reference_number})` : itemName(item, locale),
+      })
+      lines.push({ label: locale === 'ar' ? 'السعر' : 'Price', value: money(Number(item.net_price ?? item.price)) })
+      if (item.doctor_name) lines.push({ label: locale === 'ar' ? 'الطبيب' : 'Doctor', value: item.doctor_name })
+      for (const name of item.nurse_names ?? (item.nurse_name ? [item.nurse_name] : [])) {
+        lines.push({ label: locale === 'ar' ? 'الممرض' : 'Nurse', value: name })
       }
-    } else if (visit.service_name) {
-      lines.push({ label: locale === 'ar' ? 'الخدمة' : 'Service', value: visit.service_name })
-      lines.push({ label: locale === 'ar' ? 'سعر الخدمة' : 'Service price', value: money(Number(visit.service_price)) })
+      if (Number(item.discount_amount) > 0) {
+        lines.push({ label: locale === 'ar' ? 'الخصم' : 'Discount', value: money(Number(item.discount_amount)) })
+      }
     }
 
     if (Number(visit.discount_amount) > 0) {
@@ -416,28 +419,21 @@ export function ReceptionPage() {
     }
     if (visit.insurance_provider) {
       lines.push({ label: locale === 'ar' ? 'شركة التأمين' : 'Insurance company', value: visit.insurance_provider.name })
-      lines.push({
-        label: locale === 'ar' ? 'تحمل المريض' : 'Patient share',
-        value: money(Number(visit.patient_amount ?? visit.amount)),
-      })
-      lines.push({
-        label: locale === 'ar' ? 'تحمل الشركة' : 'Company share',
-        value: money(Number(visit.insurance_company_amount ?? 0)),
-      })
+      lines.push({ label: locale === 'ar' ? 'تحمل المريض' : 'Patient share', value: money(Number(visit.patient_amount ?? visit.amount)) })
+      lines.push({ label: locale === 'ar' ? 'تحمل الشركة' : 'Company share', value: money(Number(visit.insurance_company_amount ?? 0)) })
     }
-    if (visit.payment_method_name) {
-      lines.push({
-        label: locale === 'ar' ? 'طريقة الدفع' : 'Payment method',
-        value: locale === 'ar'
-          ? visit.payment_method_name
-          : visit.payment_method?.name_en || visit.payment_method_name,
-      })
+    if (visit.payments?.length) {
+      for (const payment of visit.payments) {
+        lines.push({
+          label: locale === 'ar' ? 'طريقة الدفع' : 'Payment method',
+          value: `${locale === 'ar' ? payment.name_ar : payment.name_en || payment.name_ar} (${money(Number(payment.amount))})`,
+        })
+      }
+    } else if (visit.payment_method_name) {
+      lines.push({ label: locale === 'ar' ? 'طريقة الدفع' : 'Payment method', value: visit.payment_method_name })
     }
 
-    lines.push({
-      label: locale === 'ar' ? 'رقم الإيصال' : 'Receipt ID',
-      value: `${visit.receipt_number} (#${visit.id})`,
-    })
+    lines.push({ label: locale === 'ar' ? 'رقم الإيصال' : 'Receipt ID', value: `${visit.receipt_number} (#${visit.id})` })
     lines.push({
       label: locale === 'ar' ? 'تم التحصل بواسطة' : 'Collected by',
       value: `${visit.collected_by_name} (@${visit.collected_by.username})`,
@@ -489,7 +485,6 @@ export function ReceptionPage() {
     },
     onSuccess: () => {
       invalidateReception()
-      setShiftModalOpen(false)
       setSelectedDepartmentId('')
       setSelectedPatientId(null)
       toast.success(locale === 'ar' ? 'تم إغلاق الوردية' : 'Shift closed')
@@ -532,7 +527,6 @@ export function ReceptionPage() {
       setPatientForm(emptyPatient)
       setPatientFormOpen(false)
       setSelectedPatientId(visit.patient.id ?? null)
-      resetDraft()
       invalidateReception()
       toast.success(
         locale === 'ar'
@@ -565,14 +559,14 @@ export function ReceptionPage() {
 
   const addItemsMutation = useMutation({
     mutationFn: async () => {
-      if (! selectedGroup) throw new Error('No patient selected')
-      const discounts = selectedItems
-        .filter((item) => discountInputs[item.key]?.value !== '' && Number(discountInputs[item.key]?.value) > 0)
+      if (! selectedPatientVisits[0]) throw new Error('No patient selected')
+      const discountsPayload = draftItems
+        .filter((item) => discounts[item.key]?.value !== '' && Number(discounts[item.key]?.value) > 0)
         .map((item) => ({
           type: item.type,
           id: item.id,
-          discount_type: discountInputs[item.key]?.type ?? 'percent',
-          discount_value: Number(discountInputs[item.key]?.value),
+          discount_type: discounts[item.key]?.type ?? 'percent',
+          discount_value: Number(discounts[item.key]?.value),
         }))
       const { data } = await api.post<ApiEnvelope<ReceptionVisit>>(
         `/reception/visits/${selectedPatientVisits[0].id}/items`,
@@ -580,22 +574,28 @@ export function ReceptionPage() {
           service_ids: serviceIds,
           lab_test_ids: labIds,
           radiology_study_ids: studyIds,
-          assignments: selectedItems
+          assignments: draftItems
             .filter((item) => item.type === 'service')
             .map((item) => ({
               type: 'service',
               id: item.id,
-              doctor_id: item.doctor_id ? Number(item.doctor_id) : null,
-              nurse_id: item.nurse_id ? Number(item.nurse_id) : null,
+              doctor_id: doctorId ? Number(doctorId) : null,
+              nurse_ids: nurseIds,
             })),
-          payment_method_id: extraForm.payment_method_id ? Number(extraForm.payment_method_id) : null,
-          discounts,
-          notes: extraForm.notes || null,
+          payments: paymentRows
+            .filter((row) => Number(row.amount) > 0)
+            .map((row) => ({
+              payment_method_id: Number(row.payment_method_id),
+              amount: Number(row.amount),
+            })),
+          discounts: discountsPayload,
+          notes: notes || null,
         },
       )
       return data.data
     },
     onSuccess: (visit) => {
+      setAddKind(null)
       resetDraft()
       invalidateReception()
       toast.success(
@@ -603,7 +603,7 @@ export function ReceptionPage() {
           ? `تم التحصيل وإصدار الإيصال ${visit.receipt_number}`
           : `Payment collected and receipt ${visit.receipt_number} issued`,
       )
-      if (autoPrint) printReceipt(visit)
+      if (printAfterCharge || autoPrint) printReceipt(visit)
     },
     onError: (error) => toast.error(parseApiError(error).message),
   })
@@ -615,7 +615,7 @@ export function ReceptionPage() {
       const { data } = await api.patch<ApiEnvelope<ReceptionVisit>>(`/reception/items/${editTarget.item.id}`, {
         ...(isService ? {
           doctor_id: editForm.doctor_id ? Number(editForm.doctor_id) : null,
-          nurse_id: editForm.nurse_id ? Number(editForm.nurse_id) : null,
+          nurse_ids: editForm.nurse_ids,
         } : {}),
         discount_type: editForm.discount_type,
         discount_value: editForm.discount_value === '' ? 0 : Number(editForm.discount_value),
@@ -631,13 +631,12 @@ export function ReceptionPage() {
   })
 
   const deleteItemMutation = useMutation({
-    mutationFn: async () => {
-      if (! deleteItemTarget) throw new Error('No item selected')
-      const { data } = await api.delete<ApiEnvelope<ReceptionVisit>>(`/reception/items/${deleteItemTarget.item.id}`)
+    mutationFn: async (target: ItemTarget) => {
+      const { data } = await api.delete<ApiEnvelope<ReceptionVisit>>(`/reception/items/${target.item.id}`)
       return data.data
     },
     onSuccess: () => {
-      setDeleteItemTarget(null)
+      setDeleteTarget(null)
       invalidateReception()
       toast.success(locale === 'ar' ? 'تم حذف العنصر وإزالة أثره المحاسبي' : 'Item deleted with accounting effect removed')
     },
@@ -645,15 +644,14 @@ export function ReceptionPage() {
   })
 
   const deletePaymentMutation = useMutation({
-    mutationFn: async () => {
-      if (! deletePaymentTarget) throw new Error('No receipt selected')
-      const { data } = await api.delete<ApiEnvelope<ReceptionVisit>>(`/reception/visits/${deletePaymentTarget.id}/payment`)
+    mutationFn: async (visit: ReceptionVisit) => {
+      const { data } = await api.delete<ApiEnvelope<ReceptionVisit>>(`/reception/visits/${visit.id}/payment`)
       return data.data
     },
     onSuccess: () => {
-      setDeletePaymentTarget(null)
+      setDeleteTarget(null)
       invalidateReception()
-      toast.success(locale === 'ar' ? 'تم حذف الدفعة' : 'Payment deleted')
+      toast.success(locale === 'ar' ? 'تم حذف الدفعات' : 'Payments deleted')
     },
     onError: (error) => toast.error(parseApiError(error).message),
   })
@@ -664,10 +662,36 @@ export function ReceptionPage() {
     registerMutation.mutate()
   }
 
-  const handleAddItems = (event: FormEvent) => {
+  const openAdd = (kind: AddKind) => {
+    resetDraft()
+    setAddKind(kind)
+  }
+
+  const closeAdd = () => {
+    setAddKind(null)
+    resetDraft()
+  }
+
+  const handleAdd = (event: FormEvent) => {
     event.preventDefault()
-    if (! selectedGroup || selectedNet <= 0 || ! extraForm.payment_method_id) return
+    if (! selectedGroup || draftNet <= 0) return
+    if (patientShare > 0) {
+      const validMethods = paymentRows.every((row) => Number(row.amount) <= 0 || Boolean(row.payment_method_id))
+      if (! validMethods || Math.abs(paidTotal - patientShare) > 0.01) {
+        toast.error(locale === 'ar'
+          ? `يجب أن يساوي مجموع الدفعات ${money(patientShare)}`
+          : `Payment rows must add up to ${money(patientShare)}`)
+        return
+      }
+    }
     addItemsMutation.mutate()
+  }
+
+  const fillPatientShare = () => {
+    setPaymentRows((rows) => rows.map((row, index) => ({
+      ...row,
+      amount: index === 0 ? patientShare.toFixed(2) : '',
+    })))
   }
 
   const selectShift = (id: string) => {
@@ -675,19 +699,16 @@ export function ReceptionPage() {
     setSelectedDepartmentId('')
     setSelectedPatientId(null)
     setPatientFormOpen(false)
-    resetDraft()
   }
 
   const selectDepartment = (id: number) => {
     setSelectedDepartmentId(String(id))
     setSelectedPatientId(null)
     setPatientFormOpen(false)
-    resetDraft()
   }
 
   const selectPatient = (group: PatientGroup) => {
     setSelectedPatientId(group.patient.id ?? null)
-    resetDraft()
   }
 
   const openCatalog = (kind: CatalogKind) => {
@@ -700,7 +721,9 @@ export function ReceptionPage() {
     setEditTarget(target)
     setEditForm({
       doctor_id: target.item.doctor_id ? String(target.item.doctor_id) : '',
-      nurse_id: target.item.nurse_id ? String(target.item.nurse_id) : '',
+      nurse_ids: target.item.nurse_ids?.length
+        ? target.item.nurse_ids
+        : target.item.nurse_id ? [target.item.nurse_id] : [],
       discount_type: target.item.discount_type ?? 'percent',
       discount_value: target.item.discount_value ? String(target.item.discount_value) : '',
     })
@@ -710,29 +733,29 @@ export function ReceptionPage() {
     ? (locale === 'ar' ? 'خدمة جديدة' : 'New service')
     : catalogKind === 'lab-tests'
       ? (locale === 'ar' ? 'فحص مختبر جديد' : 'New lab test')
-      : (locale === 'ar' ? 'فحص أشعة جديد' : 'New radiology study')
+      : (locale === 'ar' ? 'فحص أشعة/موجات جديد' : 'New radiology study')
+  const ActiveSectionIcon = addKind ? sectionMeta[addKind].icon : null
 
   const selectableList = (
     items: Array<Service | LabTest | RadiologyStudy>,
-    type: DiscountKind,
     selected: number[],
     toggle: (id: number) => void,
   ) => (
-    <div className="grid gap-2 sm:grid-cols-2 2xl:grid-cols-3">
+    <div className="grid gap-2 sm:grid-cols-2">
       {items.map((item) => {
         const active = selected.includes(item.id)
         return (
           <label
-            key={`${type}-${item.id}`}
-            className={`cursor-pointer rounded-xl border px-3 py-2.5 text-sm transition ${
-              active ? 'border-scarlet-500 bg-scarlet-50 shadow-sm' : 'border-line bg-surface hover:border-scarlet-200 hover:bg-surface-muted/50'
+            key={item.id}
+            className={`cursor-pointer rounded-xl border px-3 py-2 text-xs transition ${
+              active ? 'border-scarlet-500 bg-scarlet-50 shadow-sm' : 'border-line bg-surface hover:border-scarlet-200'
             }`}
           >
             <span className="flex items-center gap-2">
               <input type="checkbox" checked={active} onChange={() => toggle(item.id)} className="mt-0.5" />
               <span className="min-w-0 flex-1 truncate font-semibold text-ink">{itemName(item, locale)}</span>
-              <span className="shrink-0 text-xs font-bold tabular-nums text-scarlet-700">{money(Number(item.price))}</span>
-              {active ? <Check className="h-4 w-4 shrink-0 text-scarlet-700" /> : null}
+              <span className="shrink-0 font-bold tabular-nums text-scarlet-700">{money(Number(item.price))}</span>
+              {active ? <Check className="h-3.5 w-3.5 shrink-0 text-scarlet-700" /> : null}
             </span>
           </label>
         )
@@ -745,17 +768,124 @@ export function ReceptionPage() {
     </div>
   )
 
+  const renderSection = (kind: AddKind) => {
+    const meta = sectionMeta[kind]
+    const Icon = meta.icon
+    const sectionItems = assignedItems.filter(({ item }) => item.type === kind)
+    const label = locale === 'ar' ? meta.labelAr : meta.labelEn
+
+    return (
+      <div key={kind} className="overflow-hidden rounded-2xl border border-line bg-surface">
+        <div className="flex items-center justify-between gap-2 border-b border-line bg-surface-muted/30 px-3 py-2">
+          <div className="flex items-center gap-2">
+            <Icon className="h-4 w-4 text-scarlet-700" />
+            <h3 className="text-xs font-extrabold text-ink">{label}</h3>
+            <Badge tone="neutral">{sectionItems.length}</Badge>
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            onClick={() => openAdd(kind)}
+            disabled={! shiftOpen || ! selectedDepartment?.is_open}
+          >
+            <Plus className="h-3.5 w-3.5" />
+            {locale === 'ar' ? 'إضافة' : 'Add'}
+          </Button>
+        </div>
+
+        <div className="divide-y divide-line">
+          {sectionItems.length === 0 ? (
+            <p className="px-3 py-5 text-center text-xs text-ink-muted">
+              {locale === 'ar' ? 'لا توجد عناصر مسندة بعد.' : 'No assigned items yet.'}
+            </p>
+          ) : sectionItems.map(({ item, visit }) => {
+            const editable = canEditVisit(visit)
+            return (
+              <div key={item.id} className="flex flex-wrap items-start justify-between gap-2 px-3 py-2.5">
+                <div className="min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => openEdit({ item, visit })}
+                    className="block max-w-full truncate text-start text-xs font-bold text-ink hover:text-scarlet-700"
+                  >
+                    {itemName(item, locale)}
+                  </button>
+                  <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-ink-muted">
+                    <span className="font-mono">{visit.receipt_number}</span>
+                    {item.doctor_name ? <span>{locale === 'ar' ? 'الطبيب' : 'Dr'}: {item.doctor_name}</span> : null}
+                    {(item.nurse_names ?? (item.nurse_name ? [item.nurse_name] : [])).length > 0 ? (
+                      <span>
+                        {locale === 'ar' ? 'الممرضون' : 'Nurses'}: {
+                          (item.nurse_names ?? (item.nurse_name ? [item.nurse_name] : [])).join('، ')
+                        }
+                      </span>
+                    ) : null}
+                    {Number(item.discount_amount) > 0 ? (
+                      <span className="font-semibold text-danger-600">
+                        {locale === 'ar' ? 'الخصم' : 'Discount'}: {money(Number(item.discount_amount))}
+                      </span>
+                    ) : null}
+                    {visit.payments?.length ? (
+                      <span>
+                        {visit.payments.map((payment) => (
+                          `${locale === 'ar' ? payment.name_ar : payment.name_en || payment.name_ar}: ${money(Number(payment.amount))}`
+                        )).join(' · ')}
+                      </span>
+                    ) : null}
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs font-extrabold tabular-nums text-scarlet-800">
+                    {money(Number(item.net_price ?? item.price))}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => printReceipt(visit)}
+                    className="rounded-lg p-1.5 text-scarlet-700 hover:bg-scarlet-50"
+                    title={locale === 'ar' ? 'طباعة الإيصال' : 'Print receipt'}
+                  >
+                    <Printer className="h-3.5 w-3.5" />
+                  </button>
+                  {editable ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => openEdit({ item, visit })}
+                        className="rounded-lg p-1.5 text-scarlet-700 hover:bg-scarlet-50"
+                        title={locale === 'ar' ? 'تعديل' : 'Edit'}
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTarget({ item, visit })}
+                        className="rounded-lg p-1.5 text-danger-600 hover:bg-danger-50"
+                        title={locale === 'ar' ? 'حذف' : 'Delete'}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </>
+                  ) : null}
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      </div>
+    )
+  }
+
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       <PageHeader
         title={t('nav.reception')}
         subtitle={locale === 'ar'
-          ? 'الأقسام ← المرضى ← الخدمات والفحوصات، كل ذلك من نافذة واحدة'
-          : 'Departments → patients → services and tests, all from one window'}
+          ? 'الأقسام ← المرضى ← الخدمات والفحوصات والأشعة، من نافذة واحدة'
+          : 'Departments → patients → services, lab tests and radiology, all from one window'}
       />
 
-      {/* Shift controls are separate from the departments window */}
-      <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-line bg-surface p-3.5 shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface p-3 shadow-sm">
         <div className="flex min-w-0 items-center gap-3">
           {shiftOpen ? (
             <Button
@@ -779,12 +909,10 @@ export function ReceptionPage() {
               <p className="text-sm font-extrabold text-ink">
                 {shiftOpen ? (locale === 'ar' ? 'الوردية مفتوحة' : 'Shift is open') : (locale === 'ar' ? 'لا توجد وردية مفتوحة' : 'No open shift')}
               </p>
-              <Badge tone={shiftOpen ? 'success' : 'neutral'} dot>
-                {shiftNumber}
-              </Badge>
+              <Badge tone={shiftOpen ? 'success' : 'neutral'} dot>{shiftNumber}</Badge>
               {viewingHistory ? <Badge tone="warning">{locale === 'ar' ? 'ورديات سابقة' : 'History'}</Badge> : null}
             </div>
-            <p className="mt-1 truncate text-[11px] text-ink-muted">
+            <p className="mt-0.5 truncate text-[11px] text-ink-muted">
               {shift?.shift
                 ? `${locale === 'ar' ? 'فتحت بواسطة' : 'Opened by'} ${shift.shift.opened_by_name ?? '—'} · ${date(shift.shift.opened_at)}`
                 : (locale === 'ar' ? 'افتح وردية جديدة قبل تسجيل المرضى.' : 'Open a new shift before registering patients.')}
@@ -797,90 +925,77 @@ export function ReceptionPage() {
             value={selectedShiftId ? String(selectedShiftId) : ''}
             onChange={(event) => selectShift(event.target.value)}
             aria-label={locale === 'ar' ? 'عرض وردية' : 'View shift'}
-            className="h-9 min-w-[190px] text-xs"
+            className="h-9 min-w-[180px] text-xs"
           >
             <option value="">{locale === 'ar' ? 'الوردية الحالية' : 'Current shift'}</option>
             {(shiftsQuery.data ?? []).map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.shift_number} · {item.shift_date ?? '—'}
-              </option>
+              <option key={item.id} value={item.id}>{item.shift_number} · {item.shift_date ?? '—'}</option>
             ))}
           </Select>
           {viewingHistory && ! allowPreviousEdits ? (
-            <span className="rounded-lg border border-warning-200 bg-warning-50 px-2.5 py-2 text-[11px] text-warning-800">
+            <span className="rounded-lg border border-warning-200 bg-warning-50 px-2 py-1.5 text-[10px] text-warning-800">
               {locale === 'ar' ? 'قراءة فقط' : 'Read only'}
             </span>
           ) : null}
         </div>
       </div>
 
-      {/* Departments card: its icon opens the departments window */}
       <Card className="rounded-2xl">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-surface-muted/30 px-4 py-3">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <Building2 className="h-4 w-4 shrink-0 text-scarlet-700" />
-              <h2 className="text-sm font-extrabold text-ink">
-                {locale === 'ar' ? 'الأقسام المفتوحة' : 'Open departments'}
-              </h2>
-              <Badge tone={openDepartments.length > 0 ? 'success' : 'neutral'}>
-                {openDepartments.length}
-              </Badge>
-            </div>
-            <p className="mt-1 text-[11px] text-ink-muted">
-              {locale === 'ar'
-                ? 'اضغط على أيقونة فتح القسم لعرض كل الأقسام وفتحها أو إغلاقها.'
-                : 'Click the open-department icon to view all departments and open or close them.'}
-            </p>
+        <div className="flex items-center justify-between gap-2 border-b border-line bg-surface-muted/30 px-3 py-2">
+          <div className="flex items-center gap-2">
+            <Building2 className="h-3.5 w-3.5 text-scarlet-700" />
+            <h2 className="text-xs font-extrabold text-ink">{locale === 'ar' ? 'الأقسام المفتوحة' : 'Open departments'}</h2>
+            <Badge tone={openDepartments.length > 0 ? 'success' : 'neutral'}>{openDepartments.length}</Badge>
           </div>
           <button
             type="button"
             onClick={() => setDepartmentsModalOpen(true)}
             disabled={! shiftOpen}
             title={locale === 'ar' ? 'فتح قسم' : 'Open department'}
-            className="grid h-10 w-10 place-items-center rounded-xl bg-scarlet-800 text-white shadow-sm transition hover:-translate-y-0.5 hover:bg-scarlet-900 disabled:cursor-not-allowed disabled:opacity-50"
+            className="grid h-8 w-8 place-items-center rounded-lg bg-scarlet-800 text-white transition hover:bg-scarlet-900 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            <Unlock className="h-4 w-4" />
+            <Unlock className="h-3.5 w-3.5" />
           </button>
         </div>
-        <div className="p-4">
+        <div className="p-2.5">
           {! shiftOpen ? (
-            <div className="rounded-xl bg-surface-muted/50 px-3 py-5 text-center text-xs text-ink-muted">
+            <div className="rounded-lg bg-surface-muted/50 px-2 py-3 text-center text-[11px] text-ink-muted">
               {locale === 'ar' ? 'افتح الوردية أولاً لعرض الأقسام.' : 'Open a shift first to show departments.'}
             </div>
           ) : openDepartments.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-line px-3 py-5 text-center text-xs text-ink-muted">
+            <div className="rounded-lg border border-dashed border-line px-2 py-3 text-center text-[11px] text-ink-muted">
               {locale === 'ar' ? 'لا توجد أقسام مفتوحة حالياً.' : 'No departments are open right now.'}
             </div>
           ) : (
-            <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+            <div className="grid gap-1.5 sm:grid-cols-2 xl:grid-cols-4">
               {openDepartments.map((openDepartment) => {
                 const active = String(openDepartment.department_id) === selectedDepartmentId
+                const count = patientCounts.get(openDepartment.department_id)?.size ?? 0
                 return (
                   <button
                     key={openDepartment.id}
                     type="button"
                     onClick={() => selectDepartment(openDepartment.department_id)}
-                    className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 text-right transition ${
+                    className={`flex items-center gap-2 rounded-lg border px-2 py-1.5 text-right transition ${
                       active ? 'border-scarlet-500 bg-scarlet-50' : 'border-line bg-surface hover:border-scarlet-200'
                     }`}
                   >
-                    <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-success-50 text-success-700">
-                      <Building2 className="h-4 w-4" />
+                    <span className="grid h-7 w-7 shrink-0 place-items-center rounded-md bg-success-50 text-success-700">
+                      <Building2 className="h-3.5 w-3.5" />
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-xs font-bold text-ink">
+                      <span className="block truncate text-[11px] font-bold text-ink">
                         {locale === 'ar'
                           ? openDepartment.name_ar || openDepartment.name_en
                           : openDepartment.name_en || openDepartment.name_ar}
                       </span>
-                      <span className="mt-0.5 block text-[10px] text-ink-muted">
+                      <span className="block text-[9px] text-ink-muted">
                         {openDepartment.opened_by_name ?? '—'} · {date(openDepartment.opened_at)}
                       </span>
                     </span>
-                    <Badge tone="success" dot>
-                      {locale === 'ar' ? 'مفتوح' : 'Open'}
-                    </Badge>
+                    <span className="rounded-md bg-scarlet-50 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-scarlet-700">
+                      {count} {locale === 'ar' ? 'مريض' : 'pts'}
+                    </span>
                   </button>
                 )
               })}
@@ -890,30 +1005,29 @@ export function ReceptionPage() {
       </Card>
 
       {! selectedDepartment ? (
-        <Card className="p-10 text-center">
-          <div className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-scarlet-50 text-scarlet-700">
-            <UserRound className="h-6 w-6" />
+        <Card className="p-8 text-center">
+          <div className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-scarlet-50 text-scarlet-700">
+            <UserRound className="h-5 w-5" />
           </div>
-          <h2 className="mt-4 text-lg font-extrabold text-ink">
+          <h2 className="mt-3 text-base font-extrabold text-ink">
             {locale === 'ar' ? 'اختر قسماً مفتوحاً للبدء' : 'Choose an open department to begin'}
           </h2>
-          <p className="mx-auto mt-2 max-w-md text-sm text-ink-muted">
+          <p className="mx-auto mt-1.5 max-w-md text-xs text-ink-muted">
             {locale === 'ar'
               ? 'اضغط على القسم من البطاقة أعلاه، أو افتح نافذة الأقسام لتفعيل قسم جديد.'
               : 'Choose a department from the card above, or open the departments window to activate a new one.'}
           </p>
         </Card>
       ) : (
-        <div className="grid items-start gap-5 xl:grid-cols-[330px_minmax(0,1fr)]">
-          {/* Patients rail */}
+        <div className="grid items-start gap-4 xl:grid-cols-[300px_minmax(0,1fr)]">
           <Card className="overflow-hidden rounded-2xl">
-            <div className="flex items-center justify-between gap-2 border-b border-line bg-surface-muted/40 px-4 py-3.5">
+            <div className="flex items-center justify-between gap-2 border-b border-line bg-surface-muted/40 px-3 py-2.5">
               <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <Building2 className="h-4 w-4 shrink-0 text-scarlet-700" />
-                  <h2 className="truncate text-sm font-extrabold text-ink">{selectedDepartment.name}</h2>
+                <div className="flex items-center gap-1.5">
+                  <Building2 className="h-3.5 w-3.5 shrink-0 text-scarlet-700" />
+                  <h2 className="truncate text-xs font-extrabold text-ink">{selectedDepartment.name}</h2>
                 </div>
-                <p className="mt-1 text-[11px] text-ink-muted">
+                <p className="mt-0.5 text-[10px] text-ink-muted">
                   {selectedDepartment.code} · {patientGroups.length} {locale === 'ar' ? 'مريض' : 'patients'}
                 </p>
               </div>
@@ -922,25 +1036,26 @@ export function ReceptionPage() {
               </Badge>
             </div>
 
-            <div className="p-4">
+            <div className="p-3">
               <Button
                 className="w-full"
+                size="sm"
                 onClick={() => setPatientFormOpen((open) => ! open)}
                 disabled={! shiftOpen || ! selectedDepartment.is_open}
               >
-                <UserPlus className="h-4 w-4" />
+                <UserPlus className="h-3.5 w-3.5" />
                 {locale === 'ar' ? 'تسجيل مريض جديد' : 'Register new patient'}
               </Button>
 
               {patientFormOpen ? (
-                <form onSubmit={handleRegister} className="mt-4 grid gap-3 rounded-xl border border-line bg-surface-muted/30 p-3">
+                <form onSubmit={handleRegister} className="mt-3 grid gap-2.5 rounded-xl border border-line bg-surface-muted/30 p-2.5">
                   <Field label={locale === 'ar' ? 'اسم المريض' : 'Patient name'} required>
                     <Input value={patientForm.name} onChange={(event) => setPatientForm({ ...patientForm, name: event.target.value })} required />
                   </Field>
                   <Field label={locale === 'ar' ? 'رقم الهاتف' : 'Phone'} required>
                     <Input value={patientForm.phone} onChange={(event) => setPatientForm({ ...patientForm, phone: event.target.value })} required />
                   </Field>
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-2 gap-2.5">
                     <Field label={locale === 'ar' ? 'النوع' : 'Gender'} required>
                       <Select value={patientForm.gender} onChange={(event) => setPatientForm({ ...patientForm, gender: event.target.value })} required>
                         <option value="male">{locale === 'ar' ? 'ذكر' : 'Male'}</option>
@@ -958,32 +1073,30 @@ export function ReceptionPage() {
                   <Field label={locale === 'ar' ? 'شركة التأمين (اختياري)' : 'Insurance company (optional)'}>
                     <Select value={patientForm.insurance_provider_id} onChange={(event) => setPatientForm({ ...patientForm, insurance_provider_id: event.target.value })}>
                       <option value="">{locale === 'ar' ? 'بدون تأمين' : 'No insurance'}</option>
-                      {providers.map((provider) => (
-                        <option key={provider.id} value={provider.id}>{provider.name}</option>
-                      ))}
+                      {providers.map((provider) => <option key={provider.id} value={provider.id}>{provider.name}</option>)}
                     </Select>
                   </Field>
                   <div className="flex gap-2">
-                    <Button type="submit" loading={registerMutation.isPending} className="flex-1">
-                      <Check className="h-4 w-4" />
+                    <Button type="submit" loading={registerMutation.isPending} className="flex-1" size="sm">
+                      <Check className="h-3.5 w-3.5" />
                       {locale === 'ar' ? 'حفظ' : 'Save'}
                     </Button>
-                    <Button type="button" variant="outline" onClick={() => setPatientFormOpen(false)}>
+                    <Button type="button" variant="outline" size="sm" onClick={() => setPatientFormOpen(false)}>
                       {locale === 'ar' ? 'إلغاء' : 'Cancel'}
                     </Button>
                   </div>
                 </form>
               ) : null}
 
-              {patientVisitsQuery.isLoading ? (
+              {shiftVisitsQuery.isLoading ? (
                 <TableSkeleton rows={4} />
               ) : patientGroups.length === 0 ? (
-                <div className="py-10 text-center text-sm text-ink-muted">
-                  <UserRound className="mx-auto mb-2 h-7 w-7 text-ink-subtle" />
+                <div className="py-8 text-center text-xs text-ink-muted">
+                  <UserRound className="mx-auto mb-1.5 h-6 w-6 text-ink-subtle" />
                   {locale === 'ar' ? 'لا يوجد مرضى مسجلون بعد.' : 'No patients registered yet.'}
                 </div>
               ) : (
-                <div className="mt-4 space-y-2">
+                <div className="mt-3 space-y-1.5">
                   {patientGroups.map((group) => {
                     const active = group.patient.id === selectedPatientId
                     return (
@@ -991,20 +1104,20 @@ export function ReceptionPage() {
                         key={group.patient.id}
                         type="button"
                         onClick={() => selectPatient(group)}
-                        className={`flex w-full items-center gap-3 rounded-xl border px-3 py-3 text-right transition ${
+                        className={`flex w-full items-center gap-2 rounded-xl border px-2.5 py-2 text-right transition ${
                           active
                             ? 'border-scarlet-500 bg-scarlet-50 shadow-sm'
                             : 'border-line bg-surface hover:border-scarlet-200'
                         }`}
                       >
-                        <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-lg text-xs font-extrabold ${
+                        <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg text-[10px] font-extrabold ${
                           active ? 'bg-scarlet-800 text-white' : 'bg-surface-muted text-scarlet-700'
                         }`}>
                           {String(group.patient.name_ar || group.patient.name_en || '?').slice(0, 1)}
                         </span>
                         <span className="min-w-0 flex-1">
-                          <span className="block truncate text-sm font-bold text-ink">{group.patient.name_ar || group.patient.name_en}</span>
-                          <span className="mt-0.5 block text-[11px] text-ink-muted">
+                          <span className="block truncate text-xs font-bold text-ink">{group.patient.name_ar || group.patient.name_en}</span>
+                          <span className="mt-0.5 block text-[10px] text-ink-muted">
                             {group.patient.mrn ?? '—'} · {group.patient.phone ?? '—'}
                           </span>
                         </span>
@@ -1017,279 +1130,44 @@ export function ReceptionPage() {
             </div>
           </Card>
 
-          {/* Patient workspace */}
           {selectedGroup && selectedPatientVisits[0] ? (
             <Card className="rounded-2xl">
-              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line bg-surface-muted/30 px-5 py-4">
+              <div className="flex flex-wrap items-start justify-between gap-2 border-b border-line bg-surface-muted/30 px-4 py-3">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="text-lg font-extrabold text-ink">{selectedGroup.patient.name_ar || selectedGroup.patient.name_en}</h2>
+                    <h2 className="text-base font-extrabold text-ink">{selectedGroup.patient.name_ar || selectedGroup.patient.name_en}</h2>
                     <Badge tone="info">{selectedPatientVisits[0].queue_label}</Badge>
+                    {coveragePercent > 0 ? (
+                      <Badge tone="warning">{locale === 'ar' ? 'تأمين' : 'Insurance'} {coveragePercent}%</Badge>
+                    ) : null}
                   </div>
-                  <p className="mt-1 text-xs text-ink-muted">
+                  <p className="mt-0.5 text-[11px] text-ink-muted">
                     {selectedGroup.patient.mrn ?? '—'} · {selectedGroup.patient.phone ?? '—'} · {locale === 'ar' ? 'عمر' : 'Age'} {selectedGroup.patient.age ?? '—'}
                   </p>
                 </div>
                 <Button variant="ghost" size="sm" onClick={() => setSelectedPatientId(null)}>
-                  <X className="h-4 w-4" />
+                  <X className="h-3.5 w-3.5" />
                   {locale === 'ar' ? 'إغلاق' : 'Close'}
                 </Button>
               </div>
 
-              <div className="p-5">
-                <div className="mb-5 flex gap-1.5 rounded-xl border border-line bg-surface p-1.5">
-                  {([
-                    { id: 'services' as const, label: locale === 'ar' ? 'الخدمات' : 'Services', icon: Stethoscope },
-                    { id: 'tests' as const, label: locale === 'ar' ? 'الفحوصات والأشعة' : 'Lab & radiology', icon: FlaskConical },
-                  ]).map((tab) => (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => setWorkspaceTab(tab.id)}
-                      className={`flex flex-1 items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs font-bold transition ${
-                        workspaceTab === tab.id ? 'bg-scarlet-800 text-white shadow-sm' : 'text-ink hover:bg-surface-muted'
-                      }`}
-                    >
-                      <tab.icon className="h-3.5 w-3.5" />
-                      {tab.label}
-                    </button>
-                  ))}
-                </div>
-
-                <form onSubmit={handleAddItems} className="space-y-5">
-                  {workspaceTab === 'services' ? (
-                    <div>
-                      <div className="mb-2 flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 text-sm font-bold text-ink">
-                          <Stethoscope className="h-4 w-4 text-scarlet-700" />
-                          {locale === 'ar' ? 'اختر الخدمات' : 'Choose services'}
-                        </div>
-                        <Button type="button" variant="ghost" size="sm" onClick={() => openCatalog('services')}>
-                          <MoreHorizontal className="h-4 w-4" />
-                          {locale === 'ar' ? 'المزيد' : 'More'}
-                        </Button>
-                      </div>
-                      <div className="relative mb-3">
-                        <Search className="pointer-events-none absolute inset-y-0 start-3 my-auto h-4 w-4 text-ink-subtle" />
-                        <Input value={serviceSearch} onChange={(event) => setServiceSearch(event.target.value)} placeholder={locale === 'ar' ? 'ابحث عن خدمة...' : 'Search services...'} className="ps-9" />
-                      </div>
-                      {selectableList(filteredServices, 'service', serviceIds, (id) => setServiceIds((current) => toggleId(current, id)))}
-
-                      {selectedItems.filter((item) => item.type === 'service').length > 0 ? (
-                        <div className="mt-4 space-y-2 rounded-xl border border-scarlet-100 bg-scarlet-50/40 p-3">
-                          <p className="text-xs font-bold text-scarlet-800">
-                            {locale === 'ar' ? 'إسناد الطبيب والممرض لكل خدمة' : 'Assign doctor and nurse per service'}
-                          </p>
-                          {selectedItems.filter((item) => item.type === 'service').map((item) => (
-                            <div key={item.key} className="grid gap-2 rounded-lg border border-line bg-surface p-2 sm:grid-cols-[1fr_1fr_1fr]">
-                              <p className="self-center truncate text-xs font-semibold text-ink">{item.name}</p>
-                              <Select
-                                value={item.doctor_id}
-                                onChange={(event) => setAssignments((current) => ({
-                                  ...current,
-                                  [item.id]: { doctor_id: event.target.value, nurse_id: current[item.id]?.nurse_id ?? '' },
-                                }))}
-                                className="h-8 text-xs"
-                              >
-                                <option value="">{locale === 'ar' ? 'طبيب (اختياري)' : 'Doctor (optional)'}</option>
-                                {doctors.map((member) => <option key={member.id} value={member.id}>{member.name}</option>)}
-                              </Select>
-                              <Select
-                                value={item.nurse_id}
-                                onChange={(event) => setAssignments((current) => ({
-                                  ...current,
-                                  [item.id]: { doctor_id: current[item.id]?.doctor_id ?? '', nurse_id: event.target.value },
-                                }))}
-                                className="h-8 text-xs"
-                              >
-                                <option value="">{locale === 'ar' ? 'ممرض (اختياري)' : 'Nurse (optional)'}</option>
-                                {nurses.map((member) => <option key={member.id} value={member.id}>{member.name}</option>)}
-                              </Select>
-                            </div>
-                          ))}
-                        </div>
-                      ) : null}
-                    </div>
-                  ) : (
-                    <div className="space-y-5">
-                      <div>
-                        <div className="mb-2 flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2 text-sm font-bold text-ink">
-                            <FlaskConical className="h-4 w-4 text-scarlet-700" />
-                            {locale === 'ar' ? 'فحوصات المختبر' : 'Laboratory tests'}
-                          </div>
-                          <Button type="button" variant="ghost" size="sm" onClick={() => openCatalog('lab-tests')}>
-                            <MoreHorizontal className="h-4 w-4" />
-                            {locale === 'ar' ? 'المزيد' : 'More'}
-                          </Button>
-                        </div>
-                        <div className="relative mb-3">
-                          <Search className="pointer-events-none absolute inset-y-0 start-3 my-auto h-4 w-4 text-ink-subtle" />
-                          <Input value={labSearch} onChange={(event) => setLabSearch(event.target.value)} placeholder={locale === 'ar' ? 'ابحث عن فحص...' : 'Search lab tests...'} className="ps-9" />
-                        </div>
-                        {selectableList(filteredLabTests, 'lab', labIds, (id) => setLabIds((current) => toggleId(current, id)))}
-                      </div>
-                      <div>
-                        <div className="mb-2 flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2 text-sm font-bold text-ink">
-                            <ScanLine className="h-4 w-4 text-scarlet-700" />
-                            {locale === 'ar' ? 'فحوصات الأشعة' : 'Radiology studies'}
-                          </div>
-                          <Button type="button" variant="ghost" size="sm" onClick={() => openCatalog('radiology-studies')}>
-                            <MoreHorizontal className="h-4 w-4" />
-                            {locale === 'ar' ? 'المزيد' : 'More'}
-                          </Button>
-                        </div>
-                        <div className="relative mb-3">
-                          <Search className="pointer-events-none absolute inset-y-0 start-3 my-auto h-4 w-4 text-ink-subtle" />
-                          <Input value={studySearch} onChange={(event) => setStudySearch(event.target.value)} placeholder={locale === 'ar' ? 'ابحث عن أشعة...' : 'Search radiology studies...'} className="ps-9" />
-                        </div>
-                        {selectableList(filteredStudies, 'radiology', studyIds, (id) => setStudyIds((current) => toggleId(current, id)))}
-                      </div>
-                    </div>
-                  )}
-
-                  {selectedItems.length > 0 ? (
-                    <div className="rounded-xl border border-line bg-surface-muted/30 p-3">
-                      <p className="mb-2 text-xs font-bold text-ink">{locale === 'ar' ? 'العناصر المختارة' : 'Selected items'}</p>
-                      <div className="space-y-2">
-                        {selectedItems.map((item) => {
-                          const input = discountInputs[item.key] ?? { type: 'percent' as const, value: '' }
-                          return (
-                            <div key={item.key} className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2 last:border-0 last:pb-0">
-                              <span className="text-xs font-semibold text-ink">{item.name}</span>
-                              {canDiscount ? (
-                                <div className="flex items-center gap-2">
-                                  <Select
-                                    value={input.type}
-                                    onChange={(event) => setDiscountInputs({
-                                      ...discountInputs,
-                                      [item.key]: { ...input, type: event.target.value as DiscountInput['type'] },
-                                    })}
-                                    className="h-8 w-24 text-xs"
-                                  >
-                                    <option value="percent">{locale === 'ar' ? 'نسبة %' : 'Percent %'}</option>
-                                    <option value="amount">{locale === 'ar' ? 'مبلغ' : 'Amount'}</option>
-                                  </Select>
-                                  <Input
-                                    type="number"
-                                    min={0}
-                                    max={input.type === 'percent' ? 100 : undefined}
-                                    value={input.value}
-                                    onChange={(event) => setDiscountInputs({ ...discountInputs, [item.key]: { ...input, value: event.target.value } })}
-                                    placeholder={locale === 'ar' ? 'الخصم' : 'Discount'}
-                                    className="h-8 w-24 text-xs"
-                                  />
-                                  {discountAmountFor(item) > 0 ? (
-                                    <span className="text-xs font-bold text-scarlet-700">-{money(discountAmountFor(item))}</span>
-                                  ) : null}
-                                </div>
-                              ) : null}
-                            </div>
-                          )
-                        })}
-                      </div>
-                    </div>
-                  ) : null}
-
-                  <div className="rounded-xl border border-line p-3">
-                    <div className="mb-2 flex items-center justify-between gap-2">
-                      <p className="text-xs font-bold text-ink">{locale === 'ar' ? 'العناصر المسندة' : 'Assigned items'}</p>
-                      <Badge tone="neutral">{visibleAssignedItems.length}</Badge>
-                    </div>
-                    {visibleAssignedItems.length === 0 ? (
-                      <p className="py-4 text-center text-xs text-ink-muted">
-                        {locale === 'ar' ? 'لا توجد عناصر مسندة بعد.' : 'No assigned items yet.'}
-                      </p>
-                    ) : (
-                      <div className="space-y-2">
-                        {visibleAssignedItems.map(({ item, visit }) => {
-                          const editable = canEditVisit(visit)
-                          return (
-                            <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-surface p-2.5">
-                              <div className="min-w-0">
-                                <p className="truncate text-xs font-bold text-ink">{itemName(item, locale)}</p>
-                                <p className="mt-0.5 text-[10px] text-ink-muted">
-                                  {visit.receipt_number}
-                                  {item.doctor_name ? ` · ${locale === 'ar' ? 'الطبيب' : 'Dr'} ${item.doctor_name}` : ''}
-                                  {item.nurse_name ? ` · ${locale === 'ar' ? 'الممرض' : 'Nurse'} ${item.nurse_name}` : ''}
-                                </p>
-                              </div>
-                              <div className="flex items-center gap-1.5">
-                                <span className="text-xs font-bold tabular-nums text-ink">{money(Number(item.net_price ?? item.price))}</span>
-                                <button type="button" onClick={() => printReceipt(visit)} className="rounded-lg p-1.5 text-scarlet-700 hover:bg-scarlet-50" title={locale === 'ar' ? 'طباعة الإيصال' : 'Print receipt'}>
-                                  <Printer className="h-3.5 w-3.5" />
-                                </button>
-                                {editable ? (
-                                  <>
-                                    {visit.payment_number ? (
-                                      <button type="button" onClick={() => setDeletePaymentTarget(visit)} className="rounded-lg p-1.5 text-danger-600 hover:bg-danger-50" title={locale === 'ar' ? 'حذف الدفعة' : 'Delete payment'}>
-                                        <Trash2 className="h-3.5 w-3.5" />
-                                      </button>
-                                    ) : null}
-                                    <button type="button" onClick={() => openEdit({ item, visit })} className="rounded-lg p-1.5 text-scarlet-700 hover:bg-scarlet-50" title={locale === 'ar' ? 'تعديل' : 'Edit'}>
-                                      <Pencil className="h-3.5 w-3.5" />
-                                    </button>
-                                    <button type="button" onClick={() => setDeleteItemTarget({ item, visit })} className="rounded-lg p-1.5 text-danger-600 hover:bg-danger-50" title={locale === 'ar' ? 'حذف العنصر' : 'Delete item'}>
-                                      <Trash2 className="h-3.5 w-3.5" />
-                                    </button>
-                                  </>
-                                ) : null}
-                              </div>
-                            </div>
-                          )
-                        })}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <Field label={locale === 'ar' ? 'طريقة الدفع' : 'Payment method'}>
-                      <Select value={extraForm.payment_method_id} onChange={(event) => setExtraForm({ ...extraForm, payment_method_id: event.target.value })}>
-                        <option value="">{locale === 'ar' ? 'اختر طريقة الدفع' : 'Choose payment method'}</option>
-                        {methods.map((method) => (
-                          <option key={method.id} value={method.id}>{itemName(method, locale)}</option>
-                        ))}
-                      </Select>
-                    </Field>
-                    <Field label={locale === 'ar' ? 'ملاحظات' : 'Notes'}>
-                      <Textarea value={extraForm.notes} onChange={(event) => setExtraForm({ ...extraForm, notes: event.target.value })} />
-                    </Field>
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-scarlet-100 bg-scarlet-50/50 p-3">
-                    <div className="text-sm">
-                      <span className="text-ink-muted">{locale === 'ar' ? 'الإجمالي قبل الخصم' : 'Gross'}: </span>
-                      <span className="font-bold tabular-nums text-ink">{money(selectedGross)}</span>
-                      {selectedDiscount > 0 ? (
-                        <span className="ms-2 text-xs font-semibold text-danger-600">
-                          {locale === 'ar' ? 'الخصم' : 'Discount'}: {money(selectedDiscount)}
-                        </span>
-                      ) : null}
-                      <span className="ms-2 font-extrabold tabular-nums text-scarlet-800">
-                        {locale === 'ar' ? 'الصافي' : 'Net'}: {money(selectedNet)}
-                      </span>
-                    </div>
-                    <Button type="submit" loading={addItemsMutation.isPending} disabled={selectedNet <= 0 || ! extraForm.payment_method_id || ! shiftOpen || ! selectedDepartment?.is_open}>
-                      <Ticket className="h-4 w-4" />
-                      {locale === 'ar' ? 'تحصيل وطباعة الإيصال' : 'Collect & print receipt'}
-                    </Button>
-                  </div>
-                </form>
+              <div className="space-y-3 p-4">
+                {renderSection('service')}
+                {renderSection('lab')}
+                {renderSection('radiology')}
               </div>
             </Card>
           ) : (
-            <Card className="rounded-2xl p-10 text-center text-sm text-ink-muted">
-              <UserRound className="mx-auto mb-3 h-8 w-8 text-ink-subtle" />
+            <Card className="rounded-2xl p-8 text-center text-xs text-ink-muted">
+              <UserRound className="mx-auto mb-2 h-7 w-7 text-ink-subtle" />
               {locale === 'ar'
-                ? 'اختر مريضاً من القائمة لعرض الخدمات والفحوصات.'
-                : 'Choose a patient from the list to show services and tests.'}
+                ? 'اختر مريضاً من القائمة لعرض الخدمات والفحوصات والأشعة.'
+                : 'Choose a patient from the list to show services, lab tests and radiology.'}
             </Card>
           )}
         </div>
       )}
 
-      {/* Shift window: opening a shift only */}
       <Modal
         open={shiftModalOpen}
         onClose={() => setShiftModalOpen(false)}
@@ -1300,35 +1178,26 @@ export function ReceptionPage() {
           </Button>
         }
       >
-        <div className="space-y-4">
-          {! shiftOpen ? (
-            canManageShift ? (
-              <div className="space-y-4 rounded-xl border border-line bg-surface-muted/30 p-4">
-                <div className="flex items-center gap-2 text-sm font-bold text-ink">
-                  <Play className="h-4 w-4 text-scarlet-700" />
-                  {locale === 'ar' ? 'فتح وردية جديدة' : 'Open a new shift'}
-                </div>
-                <Field label={locale === 'ar' ? 'رصيد الصندوق الافتتاحي' : 'Opening cash balance'} required>
-                  <Input type="number" min={0} value={shiftForm.opening_balance} onChange={(event) => setShiftForm({ ...shiftForm, opening_balance: event.target.value })} />
-                </Field>
-                <Field label={locale === 'ar' ? 'ملاحظات' : 'Notes'}>
-                  <Textarea value={shiftForm.notes} onChange={(event) => setShiftForm({ ...shiftForm, notes: event.target.value })} />
-                </Field>
-                <Button onClick={() => openShiftMutation.mutate()} loading={openShiftMutation.isPending} className="w-full">
-                  <Play className="h-4 w-4" />
-                  {locale === 'ar' ? 'فتح الوردية' : 'Open shift'}
-                </Button>
-              </div>
-            ) : (
-              <p className="rounded-xl bg-warning-50 px-4 py-3 text-sm text-warning-800">
-                {locale === 'ar' ? 'لا تملك صلاحية فتح الوردية.' : 'You do not have permission to open a shift.'}
-              </p>
-            )
-          ) : null}
-        </div>
+        {canManageShift ? (
+          <div className="space-y-3">
+            <Field label={locale === 'ar' ? 'رصيد الصندوق الافتتاحي' : 'Opening cash balance'} required>
+              <Input type="number" min={0} value={shiftForm.opening_balance} onChange={(event) => setShiftForm({ ...shiftForm, opening_balance: event.target.value })} />
+            </Field>
+            <Field label={locale === 'ar' ? 'ملاحظات' : 'Notes'}>
+              <Textarea value={shiftForm.notes} onChange={(event) => setShiftForm({ ...shiftForm, notes: event.target.value })} />
+            </Field>
+            <Button onClick={() => openShiftMutation.mutate()} loading={openShiftMutation.isPending} className="w-full">
+              <Play className="h-4 w-4" />
+              {locale === 'ar' ? 'فتح الوردية' : 'Open shift'}
+            </Button>
+          </div>
+        ) : (
+          <p className="rounded-xl bg-warning-50 px-4 py-3 text-sm text-warning-800">
+            {locale === 'ar' ? 'لا تملك صلاحية فتح الوردية.' : 'You do not have permission to open a shift.'}
+          </p>
+        )}
       </Modal>
 
-      {/* Departments window: open/close icons */}
       <Modal
         open={departmentsModalOpen}
         onClose={() => setDepartmentsModalOpen(false)}
@@ -1339,14 +1208,14 @@ export function ReceptionPage() {
           </Button>
         }
       >
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-surface-muted/30 px-3 py-2.5">
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-surface-muted/30 px-3 py-2">
             <div className="flex items-center gap-2 text-xs font-bold text-ink">
               <Building2 className="h-4 w-4 text-scarlet-700" />
               {shiftNumber} · {locale === 'ar' ? 'الأقسام المفتوحة' : 'Open departments'}
               <Badge tone="success">{openDepartments.length}</Badge>
             </div>
-            <span className="text-[11px] text-ink-muted">
+            <span className="text-[10px] text-ink-muted">
               {locale === 'ar' ? 'اضغط على اسم القسم لعرض مرضاه' : 'Click a department name to show its patients'}
             </span>
           </div>
@@ -1358,15 +1227,16 @@ export function ReceptionPage() {
               {locale === 'ar' ? 'لا توجد أقسام.' : 'No departments available.'}
             </p>
           ) : (
-            <div className="space-y-2">
+            <div className="space-y-1.5">
               {departments.map((department) => {
                 const session = openDepartments.find((item) => item.department_id === department.id)
                 const isOpen = Boolean(session)
                 const active = String(department.id) === selectedDepartmentId
+                const count = patientCounts.get(department.id)?.size ?? 0
                 return (
                   <div
                     key={department.id}
-                    className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 transition ${
+                    className={`flex items-center gap-2 rounded-xl border px-2.5 py-2 transition ${
                       active ? 'border-scarlet-500 bg-scarlet-50' : 'border-line bg-surface'
                     }`}
                   >
@@ -1377,10 +1247,11 @@ export function ReceptionPage() {
                     >
                       <Building2 className={`h-4 w-4 shrink-0 ${isOpen ? 'text-success-700' : 'text-ink-subtle'}`} />
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-bold text-ink">{department.name}</span>
-                        <span className="block text-[10px] text-ink-muted">
-                          {department.code} · {session?.opened_by_name ?? '—'}
+                        <span className="block truncate text-xs font-bold text-ink">
+                          {department.name}
+                          <span className="ms-1.5 text-[10px] font-normal text-ink-muted">{count} {locale === 'ar' ? 'مريض' : 'pts'}</span>
                         </span>
+                        <span className="block text-[10px] text-ink-muted">{department.code} · {session?.opened_by_name ?? '—'}</span>
                       </span>
                       <Badge tone={isOpen ? 'success' : 'neutral'} dot>
                         {isOpen ? (locale === 'ar' ? 'مفتوح' : 'Open') : (locale === 'ar' ? 'مغلق' : 'Closed')}
@@ -1394,9 +1265,7 @@ export function ReceptionPage() {
                           action: isOpen ? 'close' : 'open',
                         })}
                         className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg transition ${
-                          isOpen
-                            ? 'text-danger-600 hover:bg-danger-50'
-                            : 'text-success-700 hover:bg-success-50'
+                          isOpen ? 'text-danger-600 hover:bg-danger-50' : 'text-success-700 hover:bg-success-50'
                         }`}
                         title={isOpen ? (locale === 'ar' ? 'إغلاق القسم' : 'Close department') : (locale === 'ar' ? 'فتح القسم' : 'Open department')}
                       >
@@ -1409,6 +1278,197 @@ export function ReceptionPage() {
             </div>
           )}
         </div>
+      </Modal>
+
+      <Modal
+        open={Boolean(addKind)}
+        onClose={closeAdd}
+        title={
+          addKind === 'service'
+            ? (locale === 'ar' ? 'إضافة خدمة' : 'Add service')
+            : addKind === 'lab'
+              ? (locale === 'ar' ? 'إضافة فحص مختبر' : 'Add lab test')
+              : (locale === 'ar' ? 'إضافة أشعة/موجات' : 'Add radiology / ultrasound')
+        }
+        footer={
+          <>
+            <Button variant="outline" onClick={closeAdd}>{locale === 'ar' ? 'إلغاء' : 'Cancel'}</Button>
+            <Button
+              onClick={(event) => handleAdd(event as unknown as FormEvent)}
+              loading={addItemsMutation.isPending}
+              disabled={draftNet <= 0 || (patientShare > 0 && Math.abs(paidTotal - patientShare) > 0.01)}
+            >
+              <Ticket className="h-4 w-4" />
+              {locale === 'ar' ? 'إسناد وتحصيل' : 'Assign & collect'}
+            </Button>
+          </>
+        }
+      >
+        <form onSubmit={handleAdd} className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-bold text-ink">
+              {ActiveSectionIcon ? <ActiveSectionIcon className="h-4 w-4 text-scarlet-700" /> : null}
+              {locale === 'ar' ? 'اختر من القائمة' : 'Choose from catalog'}
+            </div>
+            <Button type="button" variant="ghost" size="sm" onClick={() => openCatalog(
+              addKind === 'service' ? 'services' : addKind === 'lab' ? 'lab-tests' : 'radiology-studies'
+            )}>
+              <MoreHorizontal className="h-3.5 w-3.5" />
+              {locale === 'ar' ? 'المزيد' : 'More'}
+            </Button>
+          </div>
+
+          <div className="relative">
+            <Search className="pointer-events-none absolute inset-y-0 start-3 my-auto h-3.5 w-3.5 text-ink-subtle" />
+            <Input value={addSearch} onChange={(event) => setAddSearch(event.target.value)} placeholder={locale === 'ar' ? 'ابحث...' : 'Search...'} className="h-9 ps-8 text-xs" />
+          </div>
+          {selectableList(filteredCatalog, selectedCatalogIds, toggleCatalogId)}
+
+          {addKind === 'service' && draftItems.some((item) => item.type === 'service') ? (
+            <div className="rounded-xl border border-scarlet-100 bg-scarlet-50/40 p-2.5">
+              <p className="mb-2 text-[11px] font-bold text-scarlet-800">
+                {locale === 'ar' ? 'إسناد الطبيب والممرضين للخدمات المختارة' : 'Assign doctor and nurses to selected services'}
+              </p>
+              <div className="grid gap-2 sm:grid-cols-2">
+                <Field label={locale === 'ar' ? 'الطبيب' : 'Doctor'}>
+                  <Select value={doctorId} onChange={(event) => setDoctorId(event.target.value)} className="h-8 text-xs">
+                    <option value="">{locale === 'ar' ? 'بدون طبيب' : 'No doctor'}</option>
+                    {doctors.map((member) => <option key={member.id} value={member.id}>{member.name}</option>)}
+                  </Select>
+                </Field>
+                <div>
+                  <p className="mb-1 text-[11px] font-medium text-ink-muted">{locale === 'ar' ? 'الممرضون (متعدد)' : 'Nurses (multiple)'}</p>
+                  <div className="flex max-h-20 flex-wrap gap-2 overflow-auto rounded-lg border border-line bg-surface p-2">
+                    {nurses.length === 0 ? (
+                      <span className="text-[10px] text-ink-muted">{locale === 'ar' ? 'لا يوجد ممرضون.' : 'No nurses available.'}</span>
+                    ) : nurses.map((member) => (
+                      <label key={member.id} className="flex items-center gap-1 text-[10px] font-semibold text-ink">
+                        <input
+                          type="checkbox"
+                          checked={nurseIds.includes(member.id)}
+                          onChange={() => setNurseIds((current) => toggleId(current, member.id))}
+                        />
+                        {member.name}
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : null}
+
+          {draftItems.length > 0 ? (
+            <div className="rounded-xl border border-line bg-surface-muted/30 p-2.5">
+              <p className="mb-1.5 text-[11px] font-bold text-ink">{locale === 'ar' ? 'العناصر والخصم' : 'Items & discount'}</p>
+              <div className="space-y-1.5">
+                {draftItems.map((item) => {
+                  const input = discounts[item.key] ?? { type: 'percent' as const, value: '' }
+                  return (
+                    <div key={item.key} className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-1.5 last:border-0 last:pb-0">
+                      <span className="truncate text-[11px] font-semibold text-ink">{item.name}</span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[11px] font-bold tabular-nums text-ink">{money(item.price)}</span>
+                        {canDiscount ? (
+                          <>
+                            <Select
+                              value={input.type}
+                              onChange={(event) => setDiscounts({ ...discounts, [item.key]: { ...input, type: event.target.value as DiscountInput['type'] } })}
+                              className="h-7 w-20 text-[10px]"
+                            >
+                              <option value="percent">%</option>
+                              <option value="amount">{locale === 'ar' ? 'مبلغ' : 'Amt'}</option>
+                            </Select>
+                            <Input
+                              type="number"
+                              min={0}
+                              max={input.type === 'percent' ? 100 : undefined}
+                              value={input.value}
+                              onChange={(event) => setDiscounts({ ...discounts, [item.key]: { ...input, value: event.target.value } })}
+                              placeholder={locale === 'ar' ? 'خصم' : 'Disc'}
+                              className="h-7 w-20 text-[10px]"
+                            />
+                          </>
+                        ) : null}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          ) : null}
+
+          <div className="rounded-xl border border-line p-2.5">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[11px] font-bold text-ink">{locale === 'ar' ? 'تقسيم الدفع' : 'Payment split'}</p>
+              <Button type="button" size="sm" variant="ghost" onClick={fillPatientShare} disabled={patientShare <= 0}>
+                {locale === 'ar' ? 'المبلغ كاملاً' : 'Fill full amount'}
+              </Button>
+            </div>
+            <div className="space-y-1.5">
+              {paymentRows.map((row) => (
+                <div key={row.key} className="flex items-center gap-1.5">
+                  <Select
+                    value={row.payment_method_id}
+                    onChange={(event) => setPaymentRows((rows) => rows.map((item) => item.key === row.key ? { ...item, payment_method_id: event.target.value } : item))}
+                    className="h-8 flex-1 text-xs"
+                  >
+                    <option value="">{locale === 'ar' ? 'طريقة الدفع' : 'Payment method'}</option>
+                    {methods.map((method) => <option key={method.id} value={method.id}>{itemName(method, locale)}</option>)}
+                  </Select>
+                  <Input
+                    type="number"
+                    min={0}
+                    value={row.amount}
+                    onChange={(event) => setPaymentRows((rows) => rows.map((item) => item.key === row.key ? { ...item, amount: event.target.value } : item))}
+                    placeholder="0"
+                    className="h-8 w-24 text-xs"
+                  />
+                  {paymentRows.length > 1 ? (
+                    <button
+                      type="button"
+                      onClick={() => setPaymentRows((rows) => rows.filter((item) => item.key !== row.key))}
+                      className="rounded-lg p-1.5 text-danger-600 hover:bg-danger-50"
+                      title={locale === 'ar' ? 'إزالة' : 'Remove'}
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <Button type="button" size="sm" variant="outline" onClick={() => setPaymentRows((rows) => [...rows, newPaymentRow(methods[0] ? String(methods[0].id) : '')])}>
+                <Plus className="h-3.5 w-3.5" />
+                {locale === 'ar' ? 'طريقة دفع أخرى' : 'Another method'}
+              </Button>
+              <span className="text-[10px] text-ink-muted">
+                {locale === 'ar' ? 'المطلوب' : 'Due'}: <b className="text-ink">{money(patientShare)}</b>
+                {' · '}
+                {locale === 'ar' ? 'المجموع' : 'Entered'}:{' '}
+                <b className={Math.abs(paidTotal - patientShare) > 0.01 ? 'text-danger-600' : 'text-success-700'}>{money(paidTotal)}</b>
+              </span>
+            </div>
+          </div>
+
+          <div className="grid gap-2 sm:grid-cols-2">
+            <Field label={locale === 'ar' ? 'ملاحظات' : 'Notes'}>
+              <Textarea value={notes} onChange={(event) => setNotes(event.target.value)} className="min-h-[60px]" />
+            </Field>
+            <label className="flex items-center gap-2 self-end rounded-lg border border-line bg-surface p-2.5 text-[11px] font-semibold text-ink">
+              <input type="checkbox" checked={printAfterCharge} onChange={(event) => setPrintAfterCharge(event.target.checked)} />
+              {locale === 'ar' ? 'طباعة الإيصال بعد التحصيل' : 'Print receipt after collection'}
+            </label>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-scarlet-100 bg-scarlet-50/50 p-2.5 text-xs">
+            <span>
+              {locale === 'ar' ? 'الإجمالي' : 'Gross'}: {money(draftGross)}
+              {draftDiscount > 0 ? <span className="ms-2 text-danger-600">({locale === 'ar' ? 'خصم' : 'Discount'} {money(draftDiscount)})</span> : null}
+              <span className="ms-2 font-extrabold text-scarlet-800">{locale === 'ar' ? 'الصافي' : 'Net'}: {money(draftNet)}</span>
+            </span>
+          </div>
+          <button type="submit" className="hidden" aria-hidden="true" />
+        </form>
       </Modal>
 
       <Modal
@@ -1425,7 +1485,7 @@ export function ReceptionPage() {
           </>
         }
       >
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid gap-3 sm:grid-cols-2">
           <Field label={locale === 'ar' ? 'الاسم بالعربية' : 'Arabic name'} required>
             <Input value={catalogForm.name_ar} onChange={(event) => setCatalogForm({ ...catalogForm, name_ar: event.target.value })} />
           </Field>
@@ -1456,8 +1516,8 @@ export function ReceptionPage() {
         }
       >
         {editTarget ? (
-          <div className="space-y-4">
-            <p className="rounded-xl bg-surface-muted/50 px-3 py-2 text-sm font-bold text-ink">{itemName(editTarget.item, locale)}</p>
+          <div className="space-y-3">
+            <p className="rounded-xl bg-surface-muted/50 px-3 py-2 text-xs font-bold text-ink">{itemName(editTarget.item, locale)}</p>
             {editTarget.item.type === 'service' ? (
               <div className="grid gap-3 sm:grid-cols-2">
                 <Field label={locale === 'ar' ? 'الطبيب' : 'Doctor'}>
@@ -1466,12 +1526,23 @@ export function ReceptionPage() {
                     {doctors.map((member) => <option key={member.id} value={member.id}>{member.name}</option>)}
                   </Select>
                 </Field>
-                <Field label={locale === 'ar' ? 'الممرض' : 'Nurse'}>
-                  <Select value={editForm.nurse_id} onChange={(event) => setEditForm({ ...editForm, nurse_id: event.target.value })}>
-                    <option value="">{locale === 'ar' ? 'بدون ممرض' : 'No nurse'}</option>
-                    {nurses.map((member) => <option key={member.id} value={member.id}>{member.name}</option>)}
-                  </Select>
-                </Field>
+                <div>
+                  <p className="mb-1 text-[11px] font-medium text-ink-muted">{locale === 'ar' ? 'الممرضون (متعدد)' : 'Nurses (multiple)'}</p>
+                  <div className="flex max-h-28 flex-wrap gap-2 overflow-auto rounded-lg border border-line bg-surface p-2">
+                    {nurses.length === 0 ? (
+                      <span className="text-[10px] text-ink-muted">{locale === 'ar' ? 'لا يوجد ممرضون.' : 'No nurses available.'}</span>
+                    ) : nurses.map((member) => (
+                      <label key={member.id} className="flex items-center gap-1 text-[10px] font-semibold text-ink">
+                        <input
+                          type="checkbox"
+                          checked={editForm.nurse_ids.includes(member.id)}
+                          onChange={() => setEditForm({ ...editForm, nurse_ids: toggleId(editForm.nurse_ids, member.id) })}
+                        />
+                        {member.name}
+                      </label>
+                    ))}
+                  </div>
+                </div>
               </div>
             ) : null}
             {canDiscount ? (
@@ -1492,45 +1563,45 @@ export function ReceptionPage() {
       </Modal>
 
       <Modal
-        open={Boolean(deleteItemTarget)}
-        onClose={() => setDeleteItemTarget(null)}
-        title={locale === 'ar' ? 'حذف العنصر' : 'Delete item'}
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        title={locale === 'ar' ? 'خيارات الحذف' : 'Delete options'}
         footer={
-          <>
-            <Button variant="outline" onClick={() => setDeleteItemTarget(null)}>{locale === 'ar' ? 'إلغاء' : 'Cancel'}</Button>
-            <Button variant="danger" onClick={() => deleteItemMutation.mutate()} loading={deleteItemMutation.isPending}>
-              <Trash2 className="h-4 w-4" />
-              {locale === 'ar' ? 'حذف نهائي' : 'Delete permanently'}
-            </Button>
-          </>
+          <Button variant="outline" onClick={() => setDeleteTarget(null)}>{locale === 'ar' ? 'إلغاء' : 'Cancel'}</Button>
         }
       >
-        <p className="text-sm text-ink">
-          {locale === 'ar'
-            ? 'سيتم حذف العنصر وإزالة مبلغه من القيد والإيراد وحساب شركة التأمين. لا يمكن التراجع.'
-            : 'The item and its amount will be removed from the journal, revenue and insurance receivable. This cannot be undone.'}
-        </p>
-      </Modal>
-
-      <Modal
-        open={Boolean(deletePaymentTarget)}
-        onClose={() => setDeletePaymentTarget(null)}
-        title={locale === 'ar' ? 'حذف الدفعة' : 'Delete payment'}
-        footer={
-          <>
-            <Button variant="outline" onClick={() => setDeletePaymentTarget(null)}>{locale === 'ar' ? 'إلغاء' : 'Cancel'}</Button>
-            <Button variant="danger" onClick={() => deletePaymentMutation.mutate()} loading={deletePaymentMutation.isPending}>
+        {deleteTarget ? (
+          <div className="space-y-2">
+            <p className="rounded-xl bg-surface-muted/50 px-3 py-2 text-xs font-bold text-ink">
+              {itemName(deleteTarget.item, locale)} · {deleteTarget.visit.receipt_number}
+            </p>
+            {deleteTarget.visit.payment_number || deleteTarget.visit.payments?.length ? (
+              <Button
+                variant="outline"
+                className="w-full justify-start"
+                onClick={() => deletePaymentMutation.mutate(deleteTarget.visit)}
+                loading={deletePaymentMutation.isPending}
+              >
+                <Trash2 className="h-4 w-4" />
+                {locale === 'ar' ? 'حذف الدفعة' : 'Delete payment'}
+              </Button>
+            ) : null}
+            <Button
+              variant="danger"
+              className="w-full justify-start"
+              onClick={() => deleteItemMutation.mutate(deleteTarget)}
+              loading={deleteItemMutation.isPending}
+            >
               <Trash2 className="h-4 w-4" />
-              {locale === 'ar' ? 'حذف الدفعة' : 'Delete payment'}
+              {locale === 'ar' ? 'حذف الخدمة/الفحص/الأشعة' : 'Delete service / test / radiology'}
             </Button>
-          </>
-        }
-      >
-        <p className="text-sm text-ink">
-          {locale === 'ar'
-            ? 'يتم حذف سند الدفع فقط، بينما تبقى الخدمة والقيد المحاسبي كما هما.'
-            : 'Only the payment document is deleted. Services and the posted journal remain unchanged.'}
-        </p>
+            <p className="text-[10px] text-ink-muted">
+              {locale === 'ar'
+                ? 'حذف الدفعة يزيل سند التحصيل فقط. حذف العنصر يزيل أثره من القيد والإيراد.'
+                : 'Deleting the payment removes only the receipt document. Deleting the item removes its accounting effect.'}
+            </p>
+          </div>
+        ) : null}
       </Modal>
     </div>
   )

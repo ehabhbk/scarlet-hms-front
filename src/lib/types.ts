@@ -1022,6 +1022,8 @@ export interface ReceptionVisitItem {
   doctor_name?: string | null
   nurse_id?: number | null
   nurse_name?: string | null
+  nurse_ids?: number[] | null
+  nurse_names?: string[]
   encounter_id?: number | null
 }
 
@@ -1112,6 +1114,7 @@ export interface ReceptionVisit {
     age?: number | null
     phone?: string | null
     address?: string | null
+    insurance_provider_id?: number | null
   }
   patient_name: string
   department: {
@@ -1144,6 +1147,14 @@ export interface ReceptionVisit {
   payment_method_name: string | null
   invoice_number?: string | null
   payment_number?: string | null
+  payments?: Array<{
+    id: number
+    payment_number: string
+    code: string
+    name_ar: string
+    name_en?: string | null
+    amount: number
+  }>
   collected_by: {
     id: number | null
     name?: string | null
