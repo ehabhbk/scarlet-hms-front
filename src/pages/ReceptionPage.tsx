@@ -48,6 +48,8 @@ import { useAnyPermission, useCurrentUser, useMeta, usePermission } from '@/hook
 import { api, parseApiError } from '@/lib/api'
 import { useFinance } from '@/lib/finance'
 import { todayInput } from '@/lib/format'
+import { useUiStore } from '@/stores/ui'
+import { cn } from '@/lib/utils'
 import type {
   ApiEnvelope,
   InsuranceProvider,
@@ -123,7 +125,7 @@ const discountKey = (type: AddKind, id: number) => `${type}-${id}`
 const toggleId = (values: number[], id: number) =>
   values.includes(id) ? values.filter((value) => value !== id) : [...values, id]
 const itemName = (item: { name_ar?: string | null; name_en?: string | null }, locale: string) =>
-  (locale === 'ar' ? item.name_ar : item.name_en || item.name_ar) ?? ''
+  (locale === 'ar' ? item.name_ar || item.name_en : item.name_en || item.name_ar) ?? ''
 
 const itemLabel = (
   item: { name_ar?: string | null; name_en?: string | null; code?: string | null },
@@ -156,6 +158,7 @@ export function ReceptionPage() {
   const { data: meta } = useMeta()
   const currentUser = useCurrentUser()
   const queryClient = useQueryClient()
+  const sidebarCollapsed = useUiStore((state) => state.sidebarCollapsed)
   const departmentsScrollRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
@@ -179,6 +182,9 @@ export function ReceptionPage() {
   const [editingPatientId, setEditingPatientId] = useState<number | null>(null)
   const [editPatientForm, setEditPatientForm] = useState<PatientForm>(emptyPatient)
   const [selectedPatientId, setSelectedPatientId] = useState<number | null>(null)
+  const [globalSearch, setGlobalSearch] = useState('')
+  const [globalSearchOpen, setGlobalSearchOpen] = useState(false)
+  const [pinnedVisit, setPinnedVisit] = useState<ReceptionVisit | null>(null)
 
   const [addKind, setAddKind] = useState<AddKind | null>(null)
   const [serviceIds, setServiceIds] = useState<number[]>([])
@@ -324,12 +330,13 @@ export function ReceptionPage() {
   })
 
   const queueBoardQuery = useQuery({
-    queryKey: ['reception', 'public-queue', currentUser?.branch_id, selectedDepartmentId, shiftDate],
+    queryKey: ['reception', 'public-queue', currentUser?.branch_id, selectedDepartmentId, shiftDate, activeShiftId],
     queryFn: async () => {
       const { data } = await api.get<ApiEnvelope<PublicQueueBoard>>(`/public/queues/${currentUser?.branch_id}`, {
         params: {
           department_id: Number(selectedDepartmentId) || undefined,
           date: shiftDate,
+          shift_id: activeShiftId ?? undefined,
         },
       })
       return data.data
@@ -337,6 +344,24 @@ export function ReceptionPage() {
     enabled: Boolean(currentUser?.branch_id && selectedDepartmentId),
     refetchInterval: 5000,
   })
+
+  const globalSearchTerm = globalSearch.trim()
+  const globalSearchQuery = useQuery({
+    queryKey: ['reception', 'global-search', globalSearchTerm],
+    queryFn: async () => {
+      const { data } = await api.get<ApiEnvelope<ReceptionVisit[]>>('/reception/visits', {
+        params: { search: globalSearchTerm, per_page: 100 },
+      })
+      return data.data
+    },
+    enabled: globalSearchTerm.length >= 2,
+  })
+  const globalSearchResults = useMemo(
+    () => (globalSearchTerm.length >= 2 ? globalSearchQuery.data ?? [] : [])
+      .slice()
+      .sort((a, b) => b.id - a.id),
+    [globalSearchTerm, globalSearchQuery.data],
+  )
 
   const departments = departmentsQuery.data ?? []
   const openDepartments = shift?.open_departments ?? []
@@ -351,10 +376,14 @@ export function ReceptionPage() {
   const nurses = staff.filter((member) => member.roles.some((role) => role.name === 'nurse'))
 
   const shiftVisits = shiftVisitsQuery.data ?? []
+  const departmentVisits = useMemo(() => {
+    if (! pinnedVisit || shiftVisits.some((visit) => visit.id === pinnedVisit.id)) return shiftVisits
+    return [pinnedVisit, ...shiftVisits]
+  }, [shiftVisits, pinnedVisit])
 
   const patientCounts = useMemo(() => {
     const counts = new Map<number, Set<number>>()
-    for (const visit of shiftVisits) {
+    for (const visit of departmentVisits) {
       const departmentId = visit.department?.id
       const patientId = visit.patient?.id
       if (! departmentId || ! patientId) continue
@@ -363,11 +392,11 @@ export function ReceptionPage() {
       counts.set(departmentId, set)
     }
     return counts
-  }, [shiftVisits])
+  }, [departmentVisits])
 
   const patientGroups = useMemo<PatientGroup[]>(() => {
     const byPatient = new Map<number, PatientGroup>()
-    for (const visit of shiftVisits) {
+    for (const visit of departmentVisits) {
       if (Number(selectedDepartmentId) && visit.department?.id !== Number(selectedDepartmentId)) continue
       const patientId = visit.patient?.id
       if (! patientId) continue
@@ -375,10 +404,13 @@ export function ReceptionPage() {
       group.visits.push(visit)
       byPatient.set(patientId, group)
     }
-    return [...byPatient.values()].sort((a, b) => b.visits[0].id - a.visits[0].id)
-  }, [shiftVisits, selectedDepartmentId])
+    const latestVisitId = (group: PatientGroup) => group.visits.reduce((max, visit) => Math.max(max, visit.id), 0)
+    return [...byPatient.values()].sort((a, b) => latestVisitId(b) - latestVisitId(a))
+  }, [departmentVisits, selectedDepartmentId])
 
-  const selectedGroup = patientGroups.find((group) => group.patient.id === selectedPatientId) ?? null
+  const selectedGroup = pinnedVisit
+    ? { patient: pinnedVisit.patient, visits: [pinnedVisit] }
+    : patientGroups.find((group) => group.patient.id === selectedPatientId) ?? null
   const selectedPatientVisits = selectedGroup?.visits ?? []
   const nextQueueNumber = queueBoardQuery.data?.next?.[0]?.number ?? null
   const queueAheadCount = (queueLabel: string) => {
@@ -556,86 +588,119 @@ export function ReceptionPage() {
     setPrintAfterCharge(false)
   }
 
-  const printReceipt = (visit: ReceptionVisit) => {
+  type ReceiptRef = { item: ReceptionVisitItem; visit: ReceptionVisit }
+
+  const printReceiptRefs = (refs: ReceiptRef[], title: string) => {
+    const uniqueVisits = [...new Map(refs.map((ref) => [ref.visit.id, ref.visit])).values()]
+    const firstVisit = refs[0]?.visit
+    if (! firstVisit) return
+
     const lines: Array<{ label: string; value: string; strong?: boolean }> = [
       {
         label: locale === 'ar' ? 'اسم المريض' : 'Patient',
-        value: locale === 'ar' ? visit.patient_name : visit.patient.name_en || visit.patient.name_ar,
+        value: locale === 'ar' ? firstVisit.patient_name : firstVisit.patient.name_en || firstVisit.patient.name_ar,
       },
-      { label: locale === 'ar' ? 'القسم' : 'Department', value: itemName(visit.department, locale) },
-      { label: locale === 'ar' ? 'رقم الدور' : 'Queue number', value: visit.queue_label, strong: true },
+      { label: locale === 'ar' ? 'القسم' : 'Department', value: itemName(firstVisit.department, locale) },
+      { label: locale === 'ar' ? 'رقم الدور' : 'Queue number', value: firstVisit.queue_label, strong: true },
     ]
 
-    for (const item of visit.items ?? []) {
-      const typeLabel = locale === 'ar'
-        ? item.type === 'lab' ? 'فحص' : item.type === 'radiology' ? 'أشعة/موجات' : 'خدمة'
-        : item.type === 'lab' ? 'Lab' : item.type === 'radiology' ? 'Radiology' : 'Service'
+    const groups: AddKind[] = ['service', 'lab', 'radiology']
+    for (const kind of groups) {
+      const group = refs.filter((ref) => ref.item.type === kind)
+      if (! group.length) continue
       lines.push({
-        label: typeLabel,
-        value: item.reference_number
-          ? `${itemLabel(item, locale, item.type === 'lab')} (${item.reference_number})`
-          : itemLabel(item, locale, item.type === 'lab'),
+        label: locale === 'ar' ? sectionMeta[kind].labelAr : sectionMeta[kind].labelEn,
+        value: group.map(({ item }) => (
+          kind === 'service'
+            ? itemName(item, locale) || item.code || '—'
+            : itemLabel(item, locale, true)
+        )).join(' · '),
+        strong: true,
       })
-      lines.push({ label: locale === 'ar' ? 'السعر' : 'Price', value: money(Number(item.net_price ?? item.price)) })
-      if (item.doctor_name) lines.push({ label: locale === 'ar' ? 'الطبيب' : 'Doctor', value: item.doctor_name })
-      for (const name of item.nurse_names ?? (item.nurse_name ? [item.nurse_name] : [])) {
-        lines.push({ label: locale === 'ar' ? 'الممرض' : 'Nurse', value: name })
-      }
-      if (Number(item.discount_amount) > 0) {
-        lines.push({ label: locale === 'ar' ? 'الخصم' : 'Discount', value: money(Number(item.discount_amount)) })
-      }
     }
 
-    if (Number(visit.discount_amount) > 0) {
-      lines.push({ label: locale === 'ar' ? 'إجمالي الخصم' : 'Total discount', value: money(Number(visit.discount_amount)) })
+    const allItemCount = uniqueVisits.reduce((sum, visit) => sum + (visit.items?.length ?? 0), 0)
+    const fullReceipt = refs.length === allItemCount
+    const itemsTotal = moneyNumber(refs.reduce((sum, ref) => sum + Number(ref.item.net_price ?? ref.item.price ?? 0), 0))
+    const patientTotal = moneyNumber(uniqueVisits.reduce((sum, visit) => sum + visitPatientAmount(visit), 0))
+    const total = fullReceipt ? patientTotal : itemsTotal
+    const payments = uniqueVisits.flatMap((visit) => visit.payments ?? [])
+    const paid = moneyNumber(payments.reduce((sum, payment) => sum + Number(payment.amount || 0), 0))
+    const remaining = moneyNumber(Math.max(0, total - paid))
+
+    const paymentNames = [...new Set(payments.map((payment) => (
+      locale === 'ar' ? payment.name_ar : payment.name_en || payment.name_ar
+    )).filter(Boolean))]
+    if (paymentNames.length) {
+      lines.push({
+        label: locale === 'ar' ? 'طريقة الدفع' : 'Payment method',
+        value: paymentNames.join(' · '),
+      })
     }
-    if (visit.insurance_provider) {
-      lines.push({ label: locale === 'ar' ? 'شركة التأمين' : 'Insurance company', value: visit.insurance_provider.name })
-      lines.push({ label: locale === 'ar' ? 'تحمل المريض' : 'Patient share', value: money(Number(visit.patient_amount ?? visit.amount)) })
-      lines.push({ label: locale === 'ar' ? 'تحمل الشركة' : 'Company share', value: money(Number(visit.insurance_company_amount ?? 0)) })
-    }
-    if (visit.payments?.length) {
-      for (const payment of visit.payments) {
-        lines.push({
-          label: locale === 'ar' ? 'طريقة الدفع' : 'Payment method',
-          value: `${locale === 'ar' ? payment.name_ar : payment.name_en || payment.name_ar} (${money(Number(payment.amount))})`,
-        })
-      }
-    } else if (visit.payment_method_name) {
-      lines.push({ label: locale === 'ar' ? 'طريقة الدفع' : 'Payment method', value: visit.payment_method_name })
+    const insuranceCompany = uniqueVisits.find((visit) => visit.insurance_provider)?.insurance_provider
+    if (insuranceCompany) {
+      lines.push({ label: locale === 'ar' ? 'شركة التأمين' : 'Insurance company', value: insuranceCompany.name })
     }
 
-    lines.push({ label: locale === 'ar' ? 'رقم الإيصال' : 'Receipt ID', value: `${visit.receipt_number} (#${visit.id})` })
     lines.push({
-      label: locale === 'ar' ? 'تم التحصل بواسطة' : 'Collected by',
-      value: `${visit.collected_by_name} (@${visit.collected_by.username})`,
+      label: locale === 'ar' ? 'رقم الإيصال' : 'Receipt ID',
+      value: uniqueVisits.map((visit) => `${visit.receipt_number} (#${visit.id})`).join(' · '),
+    })
+    const collectorNames = [...new Set(uniqueVisits
+      .map((visit) => visit.collected_by_name || visit.collected_by?.name || '')
+      .filter(Boolean))]
+    lines.push({
+      label: locale === 'ar' ? 'تم التحصيل بواسطة' : 'Collected by',
+      value: collectorNames.join(' · ') || '—',
     })
 
-    const paidAmount = moneyNumber((visit.payments ?? []).reduce((sum, payment) => sum + Number(payment.amount || 0), 0))
     const printed = printThermalReceipt({
-      title: locale === 'ar' ? 'إيصال استقبال' : 'Reception receipt',
+      title,
       organization,
       locale,
       width: receiptWidth,
       lines,
-      totalLabel: paidAmount > 0
-        ? (locale === 'ar' ? 'المبلغ المدفوع' : 'Amount paid')
-        : (locale === 'ar' ? 'المبلغ المستحق' : 'Amount due'),
-      totalValue: paidAmount > 0
-        ? money(paidAmount)
-        : Number(visit.patient_amount ?? visit.amount) > 0
-          ? money(Number(visit.patient_amount ?? visit.amount))
-          : undefined,
+      totals: [
+        { label: locale === 'ar' ? 'الإجمالي' : 'Total', value: money(total), strong: true },
+        { label: locale === 'ar' ? 'المدفوع' : 'Paid', value: money(paid), strong: false },
+        { label: locale === 'ar' ? 'المتبقي' : 'Remaining', value: money(remaining), strong: false },
+      ],
       footerNote: [
-        visit.invoice_number ? `INV: ${visit.invoice_number}` : '',
-        visit.insurance_claim_number ? `CLM: ${visit.insurance_claim_number}` : '',
-        visit.payment_number ? `PAY: ${visit.payment_number}` : '',
+        ...uniqueVisits.map((visit) => visit.invoice_number ? `INV: ${visit.invoice_number}` : ''),
+        ...uniqueVisits.map((visit) => visit.insurance_claim_number ? `CLM: ${visit.insurance_claim_number}` : ''),
+        ...uniqueVisits.map((visit) => visit.payment_number ? `PAY: ${visit.payment_number}` : ''),
       ].filter(Boolean).join(' · ') || undefined,
     })
 
     if (! printed) {
       toast.error(locale === 'ar' ? 'يرجى السماح بالنوافذ المنبثقة لطباعة الإيصال' : 'Please allow pop-ups to print the receipt')
     }
+  }
+
+  const printReceipt = (visit: ReceptionVisit) => {
+    printReceiptRefs(
+      (visit.items ?? []).map((item) => ({ item, visit })),
+      locale === 'ar' ? 'إيصال استقبال' : 'Reception receipt',
+    )
+  }
+
+  const printPatientReceipt = (kind?: AddKind, onlyItem?: ReceptionVisitItem) => {
+    const refs = selectedPatientVisits.flatMap((visit) =>
+      (visit.items ?? [])
+        .filter((item) => ! kind || item.type === kind)
+        .filter((item) => ! onlyItem || item.id === onlyItem.id)
+        .map((item) => ({ item, visit })),
+    )
+    if (! refs.length) {
+      toast.error(locale === 'ar' ? 'لا توجد عناصر لطباعتها.' : 'There are no items to print.')
+      return
+    }
+    const title = onlyItem
+      ? itemLabel(onlyItem, locale, true)
+      : kind
+        ? `${locale === 'ar' ? sectionMeta[kind].labelAr : sectionMeta[kind].labelEn} — ${locale === 'ar' ? 'إيصال' : 'Receipt'}`
+        : (locale === 'ar' ? 'إيصال استقبال' : 'Reception receipt')
+    printReceiptRefs(refs, title)
   }
 
   const openShiftMutation = useMutation({
@@ -952,12 +1017,14 @@ export function ReceptionPage() {
     setSelectedShiftId(id ? Number(id) : null)
     setSelectedDepartmentId('')
     setSelectedPatientId(null)
+    setPinnedVisit(null)
     setPatientFormOpen(false)
   }
 
   const selectDepartment = (id: number) => {
     setSelectedDepartmentId(String(id))
     setSelectedPatientId(null)
+    setPinnedVisit(null)
     setPatientFormOpen(false)
   }
 
@@ -973,6 +1040,16 @@ export function ReceptionPage() {
 
   const selectPatient = (group: PatientGroup) => {
     setSelectedPatientId(group.patient.id ?? null)
+    setPinnedVisit(null)
+  }
+
+  const selectGlobalVisit = (visit: ReceptionVisit) => {
+    setPinnedVisit(visit)
+    setSelectedShiftId(visit.shift_id ?? null)
+    setSelectedDepartmentId(visit.department?.id ? String(visit.department.id) : '')
+    setSelectedPatientId(visit.patient?.id ?? null)
+    setGlobalSearchOpen(false)
+    setPatientFormOpen(false)
   }
 
   const openPatientEdit = (group: PatientGroup) => {
@@ -1113,15 +1190,28 @@ export function ReceptionPage() {
             <h3 className="text-sm font-extrabold text-ink">{label}</h3>
             <Badge tone="neutral">{sectionItems.length}</Badge>
           </div>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => openAdd(kind)}
-            disabled={! shiftOpen || ! selectedDepartment?.is_open}
-          >
-            <Plus className="h-4 w-4" />
-            {locale === 'ar' ? 'إضافة' : 'Add'}
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => printPatientReceipt(kind)}
+              disabled={sectionItems.length === 0}
+              title={locale === 'ar' ? `طباعة إيصال ${sectionMeta[kind].labelAr}` : `Print ${sectionMeta[kind].labelEn} receipt`}
+            >
+              <Printer className="h-4 w-4" />
+              {locale === 'ar' ? 'طباعة' : 'Print'}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => openAdd(kind)}
+              disabled={! shiftOpen || ! selectedDepartment?.is_open}
+            >
+              <Plus className="h-4 w-4" />
+              {locale === 'ar' ? 'إضافة' : 'Add'}
+            </Button>
+          </div>
         </div>
 
         <div className="divide-y divide-line">
@@ -1204,8 +1294,8 @@ export function ReceptionPage() {
                     )
                   ) : null}
                   {actionButton(
-                    locale === 'ar' ? 'طباعة الإيصال' : 'Print receipt',
-                    () => printReceipt(visit),
+                    locale === 'ar' ? 'طباعة إيصال هذا العنصر' : 'Print this item receipt',
+                    () => printPatientReceipt(undefined, item),
                     Printer,
                   )}
                   {editable ? (
@@ -1278,12 +1368,94 @@ export function ReceptionPage() {
   return (
     <div className="flex h-full flex-col overflow-hidden">
       <div className="shrink-0 px-1 pt-2">
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-surface p-2 shadow-sm">
+        <div className="relative z-40 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-surface p-2 shadow-sm">
           <div className="flex items-center gap-2">
             <span className="grid h-8 w-8 place-items-center rounded-lg bg-scarlet-50 text-scarlet-700">
               <Ticket className="h-4 w-4" />
             </span>
             <h1 className="text-base font-extrabold text-ink">{t('nav.reception')}</h1>
+          </div>
+
+          <div
+            className="relative min-w-[240px] flex-1 md:max-w-xl"
+            onBlur={(event) => {
+              if (! event.currentTarget.contains(event.relatedTarget)) setGlobalSearchOpen(false)
+            }}
+          >
+            <div className="relative">
+              <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-subtle" />
+              <Input
+                value={globalSearch}
+                onChange={(event) => {
+                  setGlobalSearch(event.target.value)
+                  setGlobalSearchOpen(true)
+                }}
+                onFocus={() => setGlobalSearchOpen(true)}
+                placeholder={locale === 'ar' ? 'بحث شامل عن مريض أو زيارة...' : 'Search all patients and visits...'}
+                aria-label={locale === 'ar' ? 'بحث شامل' : 'Global search'}
+                className="h-10 ps-9 pe-9 text-sm"
+              />
+              {globalSearch ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGlobalSearch('')
+                    setGlobalSearchOpen(false)
+                  }}
+                  title={locale === 'ar' ? 'مسح البحث' : 'Clear search'}
+                  aria-label={locale === 'ar' ? 'مسح البحث' : 'Clear search'}
+                  className="absolute end-2 top-1/2 grid h-6 w-6 -translate-y-1/2 place-items-center rounded-md text-ink-subtle transition hover:bg-surface-muted"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              ) : null}
+            </div>
+
+            {globalSearchOpen && globalSearchTerm.length >= 2 ? (
+              <div className="absolute start-0 top-full z-50 mt-1 max-h-[380px] w-full overflow-y-auto rounded-xl border border-line bg-surface p-1 shadow-2xl">
+                <div className="flex items-center justify-between px-2 py-1.5 text-[11px] font-bold text-ink-muted">
+                  <span>{locale === 'ar' ? 'نتائج البحث في كل الأقسام والورديات' : 'Results across all departments and shifts'}</span>
+                  <Badge tone="neutral">{globalSearchResults.length}</Badge>
+                </div>
+                {globalSearchQuery.isLoading ? (
+                  <TableSkeleton rows={4} />
+                ) : globalSearchResults.length === 0 ? (
+                  <p className="px-3 py-6 text-center text-xs text-ink-muted">
+                    {locale === 'ar' ? 'لا توجد زيارات مطابقة.' : 'No matching visits.'}
+                  </p>
+                ) : globalSearchResults.map((visit) => {
+                  const itemCount = (visit.items ?? []).length
+                  return (
+                    <button
+                      key={visit.id}
+                      type="button"
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => selectGlobalVisit(visit)}
+                      className="flex w-full items-center justify-between gap-3 rounded-lg border-b border-line px-3 py-2 text-right transition last:border-b-0 hover:bg-scarlet-50"
+                    >
+                      <span className="min-w-0">
+                        <span className="flex flex-wrap items-center gap-2">
+                          <b className="truncate text-xs font-extrabold text-ink">
+                            {visit.patient.name_ar || visit.patient.name_en || '—'}
+                          </b>
+                          <Badge tone="info" dot>{visit.queue_label}</Badge>
+                          <Badge tone="neutral">{visit.receipt_number}</Badge>
+                        </span>
+                        <span className="mt-1 block truncate text-[11px] text-ink-muted">
+                          {visit.patient.mrn ?? '—'} · {visit.patient.phone ?? '—'} · {itemName(visit.department, locale)}
+                        </span>
+                        <span className="mt-0.5 block truncate text-[10px] text-ink-subtle" dir="ltr">
+                          {visit.shift_number ?? '—'} · {date(visit.queue_date)}
+                        </span>
+                      </span>
+                      <span className="shrink-0 text-[11px] font-bold text-scarlet-700">
+                        {itemCount} {locale === 'ar' ? 'عنصر' : 'items'}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+            ) : null}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -1426,7 +1598,10 @@ export function ReceptionPage() {
       </Card>
       </div>
 
-      <div className="mx-auto grid min-h-0 w-full flex-1 max-w-[1400px] items-stretch gap-3 px-1 py-2 xl:grid-cols-[minmax(280px,28%)_minmax(0,1fr)_minmax(220px,20%)]">
+      <div className={cn(
+        'mx-auto grid min-h-0 w-full flex-1 items-stretch gap-3 px-1 py-2 xl:grid-cols-[minmax(280px,28%)_minmax(0,1fr)_minmax(220px,20%)]',
+        sidebarCollapsed ? 'max-w-none' : 'max-w-[1400px]',
+      )}>
         {! selectedDepartment ? (
           <Card className="self-start p-8 text-center xl:col-span-2">
             <div className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-scarlet-50 text-scarlet-700">
@@ -1597,7 +1772,10 @@ export function ReceptionPage() {
                     <p className="mt-0.5 truncate text-[11px] text-ink-muted">{selectedGroup.patient.address}</p>
                   ) : null}
                 </div>
-                <Button variant="ghost" size="sm" onClick={() => setSelectedPatientId(null)}>
+                <Button variant="ghost" size="sm" onClick={() => {
+                  setSelectedPatientId(null)
+                  setPinnedVisit(null)
+                }}>
                   <X className="h-3.5 w-3.5" />
                   {locale === 'ar' ? 'إغلاق' : 'Close'}
                 </Button>

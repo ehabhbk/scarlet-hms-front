@@ -9,6 +9,12 @@ export interface ThermalReceiptLine {
   strong?: boolean
 }
 
+export interface ThermalReceiptTotal {
+  label: string
+  value: string
+  strong?: boolean
+}
+
 export interface ThermalReceiptOptions {
   title: string
   organization?: PrintOrganization | null
@@ -17,6 +23,7 @@ export interface ThermalReceiptOptions {
   lines: ThermalReceiptLine[]
   totalLabel?: string
   totalValue?: string
+  totals?: ThermalReceiptTotal[]
   footerNote?: string
   generatedAt?: Date
 }
@@ -44,8 +51,16 @@ export function printThermalReceipt(options: ThermalReceiptOptions): boolean {
     )
     .join('')
 
-  const totalHtml = options.totalValue
-    ? `<div class="total"><span>${escapeHtml(options.totalLabel || 'الإجمالي')}</span><b>${escapeHtml(options.totalValue)}</b></div>`
+  const totals: ThermalReceiptTotal[] = options.totals?.length
+    ? options.totals
+    : options.totalValue
+      ? [{ label: options.totalLabel || 'الإجمالي', value: options.totalValue, strong: true }]
+      : []
+  const totalHtml = totals.length
+    ? `<div class="totals">${totals.map((total) => `
+        <div class="total${total.strong === false ? ' subtle' : ''}">
+          <span>${escapeHtml(total.label)}</span><b>${escapeHtml(total.value)}</b>
+        </div>`).join('')}</div>`
     : ''
 
   win.document.write(`
@@ -73,7 +88,10 @@ export function printThermalReceipt(options: ThermalReceiptOptions): boolean {
       .row .dots{flex:1;border-bottom:1px dotted #aaa;transform:translateY(-3px);}
       .row .value{font-weight:700;text-align:left;white-space:normal;overflow-wrap:anywhere;}
       .row.strong .value{font-size:13px;}
-      .total{display:flex;justify-content:space-between;align-items:center;border-top:2px solid #111;margin-top:10px;padding-top:8px;font-size:14px;font-weight:800;}
+      .totals{border-top:2px solid #111;margin-top:10px;padding-top:8px;}
+       .total{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:3px 0;font-size:13px;font-weight:800;}
+       .total b{white-space:nowrap;}
+       .total.subtle{font-size:11px;font-weight:700;color:#333;}
       .footer{text-align:center;color:#666;font-size:9px;margin-top:12px;}
       @media print{body{padding:3mm;}}
     </style></head><body>
