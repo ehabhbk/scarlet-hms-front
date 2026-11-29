@@ -739,24 +739,26 @@ export function ResultEntryWorkspace() {
 
         return `<section class="report-block">
   <div class="section-head">
-    <span class="section-index">${itemIndex + 1}</span>
-    <div>
-      <h2 dir="ltr">${escapeHtml(item.test?.code ?? '—')} — ${escapeHtml(item.test?.name_en ?? item.test?.name_ar ?? '—')}</h2>
-      <p>Entered by ${escapeHtml(item.entered_by_user?.name ?? '—')} &nbsp;•&nbsp; Approved by ${escapeHtml(item.approved_by_user?.name ?? '—')}</p>
+    <div class="section-title">
+      <span class="section-index">${itemIndex + 1}</span>
+      <div>
+        <h2 dir="ltr">${escapeHtml(item.test?.code ?? '—')} — ${escapeHtml(item.test?.name_en ?? item.test?.name_ar ?? '—')}</h2>
+        <p>Entered by ${escapeHtml(item.entered_by_user?.name ?? '—')} &nbsp;•&nbsp; Approved by ${escapeHtml(item.approved_by_user?.name ?? '—')}</p>
+      </div>
     </div>
-  </div>
-  <div class="report-body">
-    <table>
-      <thead><tr><th>#</th><th>Code</th><th>Result</th><th>Unit</th><th>Reference range</th><th>Status</th></tr></thead>
-      <tbody>${rows}</tbody>
-    </table>
     <aside class="stat-panel">
       <div class="donut" style="${donut.style}"><span>${donut.label}</span></div>
-      <div class="stat-caption">${donut.caption}</div>
-      <div class="stat-count ${donut.abnormal ? '' : 'normal'}">${donut.abnormal ? `${donut.abnormal} of ${donut.total}` : `${donut.normal} of ${donut.total}`}</div>
-      <div class="stat-legend"><span><i class="legend-dot abnormal"></i>High/Low</span><span><i class="legend-dot normal"></i>Normal</span></div>
+      <div>
+        <div class="stat-caption">${donut.caption}</div>
+        <div class="stat-count ${donut.abnormal ? '' : 'normal'}">${donut.abnormal ? `${donut.abnormal} of ${donut.total}` : `${donut.normal} of ${donut.total}`}</div>
+        <div class="stat-legend"><span><i class="legend-dot abnormal"></i>High/Low</span><span><i class="legend-dot normal"></i>Normal</span></div>
+      </div>
     </aside>
   </div>
+  <table>
+    <thead><tr><th>#</th><th>Code</th><th>Result</th><th>Unit</th><th>Reference range</th><th>Status</th></tr></thead>
+    <tbody>${rows}</tbody>
+  </table>
 </section>`
       })
       .join('')
@@ -768,7 +770,7 @@ export function ResultEntryWorkspace() {
 <title>${onlyItem ? 'Laboratory result' : 'Laboratory report'} — Sample ${escapeHtml(sampleReference(order))}</title>
 <style>
   :root { --scarlet: #8b1e3f; --ink: #1f2937; --muted: #6b7280; --line: #e5e7eb; --soft: #fdf4f6; }
-  * { box-sizing: border-box; }
+  * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   body { font-family: Arial, "Helvetica Neue", sans-serif; color: var(--ink); margin: 0; background: #eef1f5; }
   .toolbar { position: sticky; top: 0; z-index: 20; display: flex; justify-content: flex-end; gap: 8px; padding: 10px 18px; background: #fff; border-bottom: 1px solid var(--line); }
   .toolbar button { border: 0; border-radius: 8px; background: var(--scarlet); color: #fff; padding: 9px 18px; font-weight: 700; cursor: pointer; font-size: 13px; }
@@ -795,49 +797,48 @@ export function ResultEntryWorkspace() {
   .patient-meta { min-width: 0; }
   .label { font-size: 9px; color: var(--muted); font-weight: 700; }
   .value-text { font-size: 12px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .donut { position: relative; width: 76px; height: 76px; border-radius: 50%; display: grid; place-items: center; flex: none; margin: 0 auto; }
-  .donut::after { content: ""; position: absolute; inset: 9px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1px var(--line); }
-  .donut span { position: relative; z-index: 1; font-size: 14px; font-weight: 900; color: var(--ink); }
-  .stat-panel { width: 122px; flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; border-right: 1px solid var(--line); background: #fafbfc; padding: 10px; }
-  .stat-caption { font-size: 9px; font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: .4px; }
-  .stat-count { font-size: 12px; font-weight: 900; color: var(--scarlet); }
+  .donut { position: relative; width: 64px; height: 64px; border-radius: 50%; display: grid; place-items: center; flex: none; }
+  .donut::after { content: ""; position: absolute; inset: 8px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1px #6b7280; }
+  .donut span { position: relative; z-index: 1; font-size: 12px; font-weight: 900; color: #111827; }
+  .stat-panel { flex: none; display: grid; grid-template-columns: 64px minmax(0, 1fr); align-items: center; gap: 8px; border-right: 1px solid #9ca3af; padding-right: 10px; }
+  .stat-caption { font-size: 8px; font-weight: 900; color: #374151; text-transform: uppercase; letter-spacing: .4px; }
+  .stat-count { font-size: 11px; font-weight: 900; color: #7f1d1d; }
   .stat-count.normal { color: #166534; }
-  .stat-legend { display: flex; flex-direction: column; gap: 2px; font-size: 8px; color: var(--muted); }
+  .stat-legend { display: flex; flex-direction: column; gap: 1px; font-size: 8px; color: #374151; }
   .stat-legend span { display: inline-flex; align-items: center; gap: 4px; }
-  .legend-dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
-  .legend-dot.abnormal { background: #b91c1c; }
-  .legend-dot.normal { background: #16a34a; }
-  .report-body { display: grid; grid-template-columns: minmax(0, 1fr) 122px; border: 1px solid var(--line); border-top: 0; border-radius: 0 0 8px 8px; overflow: hidden; }
-  .report-body table { border: 0; }
-  .summary { margin-top: 14px; border: 1px solid #f0dde3; border-radius: 10px; padding: 10px 12px; background: var(--soft); }
-  .summary h2 { margin: 0 0 8px; font-size: 12px; color: var(--scarlet); text-transform: uppercase; letter-spacing: .4px; }
+  .legend-dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; border: 1px solid #6b7280; }
+  .legend-dot.abnormal { background: #7f1d1d; }
+  .legend-dot.normal { background: #bbf7d0; }
+  .summary { margin-top: 14px; border: 1px solid #9ca3af; border-radius: 10px; padding: 10px 12px; background: var(--soft); }
+  .summary h2 { margin: 0 0 8px; font-size: 12px; color: #111827; text-transform: uppercase; letter-spacing: .4px; }
   .summary-grid { display: flex; flex-wrap: wrap; gap: 6px; }
-  .summary-item { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 4px 8px; }
-  .summary-item .code { font-size: 11px; font-weight: 800; color: var(--ink); }
+  .summary-item { display: inline-flex; align-items: center; gap: 8px; border: 1px solid #9ca3af; background: #fff; border-radius: 8px; padding: 4px 8px; }
+  .summary-item .code { font-size: 11px; font-weight: 800; color: #111827; }
   .report-block { margin-top: 18px; break-inside: avoid; }
-  .section-head { display: flex; align-items: center; gap: 10px; background: linear-gradient(90deg, var(--scarlet), #b23a5b); color: #fff; padding: 8px 12px; border-radius: 8px 8px 0 0; }
-  .section-index { width: 24px; height: 24px; border-radius: 50%; background: rgba(255, 255, 255, .2); display: grid; place-items: center; font-weight: 800; font-size: 12px; }
-  .section-head h2 { font-size: 13px; margin: 0; }
-  .section-head p { font-size: 10px; margin: 2px 0 0; opacity: .85; }
+  .section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; background: #fff; color: #111827; border: 2px solid #111827; border-bottom: 0; border-radius: 8px 8px 0 0; padding: 8px 12px; }
+  .section-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .section-index { width: 26px; height: 26px; border-radius: 50%; background: #111827; color: #fff; display: grid; place-items: center; font-weight: 900; font-size: 12px; flex: none; }
+  .section-head h2 { font-size: 13px; margin: 0; font-weight: 900; color: #111827; }
+  .section-head p { font-size: 10px; margin: 2px 0 0; color: #374151; opacity: 1; }
   table { width: 100%; border-collapse: collapse; font-size: 11px; }
-  th { background: #f6f7f9; color: #374151; text-align: left; padding: 7px 8px; border: 1px solid var(--line); font-size: 10px; text-transform: uppercase; letter-spacing: .3px; }
-  td { padding: 7px 8px; border: 1px solid var(--line); vertical-align: middle; }
+  th { background: #f3f4f6; color: #111827; text-align: left; padding: 7px 8px; border: 1px solid #9ca3af; font-size: 10px; font-weight: 900; text-transform: uppercase; letter-spacing: .3px; }
+  td { padding: 7px 8px; border: 1px solid #9ca3af; vertical-align: middle; }
   tbody tr:nth-child(even) { background: #fafbfc; }
-  td.num { width: 28px; text-align: center; color: var(--muted); }
-  td.value strong { font-size: 13px; color: var(--ink); }
-  .flag { display: inline-block; min-width: 56px; text-align: center; border-radius: 999px; padding: 2px 8px; font-size: 9px; font-weight: 800; }
-  .flag.normal { background: #dcfce7; color: #166534; }
-  .flag.high, .flag.low { background: #fef3c7; color: #92400e; }
-  .flag.critical-high, .flag.critical-low { background: #fee2e2; color: #991b1b; }
-  .footer { margin-top: 20px; border-top: 1px solid var(--line); padding-top: 10px; display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; font-size: 10px; color: var(--muted); }
+  td.num { width: 28px; text-align: center; color: #374151; }
+  td.value strong { font-size: 13px; color: #111827; }
+  .flag { display: inline-block; min-width: 56px; text-align: center; border-radius: 999px; padding: 2px 8px; font-size: 9px; font-weight: 900; background: #fff; border: 1px solid currentColor; }
+  .flag.normal { color: #166534; }
+  .flag.high, .flag.low { color: #92400e; }
+  .flag.critical-high, .flag.critical-low { color: #991b1b; }
+  .footer { margin-top: 20px; border-top: 1px solid #9ca3af; padding-top: 10px; display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; font-size: 10px; color: #374151; }
   .signature { min-width: 180px; text-align: center; }
-  .signature-line { border-top: 1px solid #9ca3af; margin-top: 22px; padding-top: 4px; font-weight: 700; color: var(--ink); }
+  .signature-line { border-top: 1px solid #111827; margin-top: 22px; padding-top: 4px; font-weight: 900; color: #111827; }
   .footer-image { max-height: 48px; max-width: 100%; object-fit: contain; }
   @page { size: A4; margin: 0; }
   @media print {
     body { background: #fff; }
     .toolbar { display: none; }
-    .page { width: auto; min-height: auto; margin: 0; padding: 12mm 12mm; box-shadow: none; }
+    .page { width: 210mm; min-height: 297mm; margin: 18px auto; padding: 16mm 14mm; box-shadow: none; }
   }
 </style>
 </head>
@@ -1606,7 +1607,7 @@ function donutInfo(flags: RangeFlag[]): {
   const normalPercent = Math.round((normal / total) * 100)
 
   return {
-    style: `background: conic-gradient(#b91c1c 0 ${abnormalPercent}%, #16a34a ${abnormalPercent}% ${abnormalPercent + normalPercent}%, #d1d5db ${abnormalPercent + normalPercent}% 100%)`,
+    style: `background: conic-gradient(#7f1d1d 0 ${abnormalPercent}%, #bbf7d0 ${abnormalPercent}% ${abnormalPercent + normalPercent}%, #e5e7eb ${abnormalPercent + normalPercent}% 100%)`,
     label: abnormal ? `${abnormal}/${total}` : `${normal}/${total}`,
     caption: abnormal ? 'Abnormal' : 'Normal',
     abnormal,
