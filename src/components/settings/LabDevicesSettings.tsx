@@ -127,44 +127,75 @@ export function LabDevicesSettings() {
     },
   })
 
-  const allowEmptyResults = Boolean(
-    settingsQuery.data?.find((setting) => setting.key === 'lab_allow_empty_results')?.value ?? false,
+  const settingValue = (key: string): boolean => Boolean(
+    settingsQuery.data?.find((setting) => setting.key === key)?.value ?? false,
   )
 
-  const allowEmptyMutation = useMutation({
-    mutationFn: async (value: boolean) => {
+  const allowEmptyResults = settingValue('lab_allow_empty_results')
+  const allowUnpaidApproval = settingValue('lab_allow_unpaid_approval')
+
+  const labSettingMutation = useMutation({
+    mutationFn: async ({ key, value }: { key: string; value: boolean }) => {
       await api.put('/settings', {
         settings: {
-          lab_allow_empty_results: { value, group: 'laboratory', is_public: false },
+          [key]: { value, group: 'laboratory', is_public: false },
         },
       })
     },
     onSuccess: () => {
       toast.success('تم حفظ إعداد المختبر')
       void queryClient.invalidateQueries({ queryKey: ['settings'] })
+      void queryClient.invalidateQueries({ queryKey: ['meta'] })
     },
     onError: (error) => toast.error(parseApiError(error).message || 'تعذر حفظ إعداد المختبر'),
   })
 
   return (
     <div>
-      <div className="card mb-3 flex flex-wrap items-center justify-between gap-3 p-4">
-        <div>
-          <p className="text-sm font-black text-ink">السماح باعتماد نتائج بحقول فارغة</p>
-          <p className="mt-1 text-[11px] text-ink-subtle">
-            عند الإيقاف لا يستطيع المشرف توقيع فحص فيه قيمة مفقودة.
-          </p>
+      <div className="card mb-3 grid gap-3 p-4 sm:grid-cols-2">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface-muted/40 p-3">
+          <div>
+            <p className="text-sm font-black text-ink">السماح باعتماد نتائج بحقول فارغة</p>
+            <p className="mt-1 text-[11px] text-ink-subtle">
+              عند الإيقاف لا يستطيع المشرف توقيع فحص فيه قيمة مفقودة.
+            </p>
+          </div>
+          <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-line bg-surface px-3 py-2 text-xs font-bold text-ink">
+            <input
+              type="checkbox"
+              checked={allowEmptyResults}
+              disabled={labSettingMutation.isPending}
+              onChange={(event) => labSettingMutation.mutate({
+                key: 'lab_allow_empty_results',
+                value: event.target.checked,
+              })}
+              className="h-4 w-4 accent-scarlet-700"
+            />
+            {allowEmptyResults ? 'مسموح' : 'ممنوع'}
+          </label>
         </div>
-        <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-line bg-surface-muted/40 px-3 py-2 text-xs font-bold text-ink">
-          <input
-            type="checkbox"
-            checked={allowEmptyResults}
-            disabled={allowEmptyMutation.isPending}
-            onChange={(event) => allowEmptyMutation.mutate(event.target.checked)}
-            className="h-4 w-4 accent-scarlet-700"
-          />
-          {allowEmptyResults ? 'مسموح' : 'ممنوع'}
-        </label>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface-muted/40 p-3">
+          <div>
+            <p className="text-sm font-black text-ink">السماح باعتماد فحوصات غير مدفوعة</p>
+            <p className="mt-1 text-[11px] text-ink-subtle">
+              عند الإيقاف لا يمكن توقيع نتيجة فحص مرتبط بزيارة لم تُسدّد فواتيرها.
+            </p>
+          </div>
+          <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-line bg-surface px-3 py-2 text-xs font-bold text-ink">
+            <input
+              type="checkbox"
+              checked={allowUnpaidApproval}
+              disabled={labSettingMutation.isPending}
+              onChange={(event) => labSettingMutation.mutate({
+                key: 'lab_allow_unpaid_approval',
+                value: event.target.checked,
+              })}
+              className="h-4 w-4 accent-scarlet-700"
+            />
+            {allowUnpaidApproval ? 'مسموح' : 'ممنوع'}
+          </label>
+        </div>
       </div>
 
       <div className="mb-3 flex justify-end">

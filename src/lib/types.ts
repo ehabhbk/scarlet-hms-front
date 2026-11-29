@@ -676,6 +676,7 @@ export interface LabOrderItem {
   source_device?: LabDevice | null
   source_message_id?: number | null
   imported_at?: string | null
+  is_paid?: boolean
 }
 
 export interface LabOrder {

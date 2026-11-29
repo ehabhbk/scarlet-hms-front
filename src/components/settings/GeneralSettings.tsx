@@ -56,10 +56,14 @@ const keyLabels: Record<string, string> = {
   service_default_price: 'السعر الافتراضي للخدمة',
   lab_auto_approve: 'اعتماد نتائج المختبر تلقائيًا',
   lab_report_header_image_url: 'ترويسة نتيجة المختبر',
+  lab_report_header_display_mode: 'طريقة عرض الترويسة',
   lab_report_footer_image_url: 'تذييل نتيجة المختبر',
+  lab_report_footer_display_mode: 'طريقة عرض التذييل',
   lab_report_watermark_image_url: 'العلامة المائية لنتيجة المختبر',
+  lab_report_watermark_display_mode: 'طريقة عرض العلامة المائية',
   lab_device_sync_interval: 'فترة مزامنة أجهزة المختبر (ثانية)',
   lab_allow_empty_results: 'السماح باعتماد نتائج بحقول فارغة',
+  lab_allow_unpaid_approval: 'السماح باعتماد نتائج فحوصات غير مدفوعة',
   whatsapp_enabled: 'تفعيل واتساب',
   whatsapp_api_url: 'رابط API واتساب',
   whatsapp_token: 'رمز واتساب',
@@ -75,6 +79,12 @@ const imageSettingHints: Record<string, string> = {
   lab_report_footer_image_url: 'تظهر أسفل صفحة نتيجة المختبر.',
   lab_report_watermark_image_url: 'تظهر بشكل خفيف في خلفية صفحة نتيجة المختبر.',
 }
+
+const imageDisplayModes = [
+  { value: 'normal', label: 'عادي' },
+  { value: 'wide', label: 'عريض' },
+  { value: 'stretch', label: 'متسع' },
+]
 
 export function GeneralSettings() {
   const queryClient = useQueryClient()
@@ -189,7 +199,26 @@ export function GeneralSettings() {
             const label = keyLabels[setting.key] ?? setting.key
             const current = values[setting.key]
 
-            if (setting.key === 'hospital_logo_url' || setting.key.startsWith('lab_report_')) {
+            if (setting.key.startsWith('lab_report_') && setting.key.endsWith('_display_mode')) {
+              return (
+                <Field key={setting.key} label={label}>
+                  <select
+                    className="field"
+                    value={current == null ? 'normal' : String(current)}
+                    onChange={(event) => setValues((prev) => ({
+                      ...prev,
+                      [setting.key]: event.target.value,
+                    }))}
+                  >
+                    {imageDisplayModes.map((mode) => (
+                      <option key={mode.value} value={mode.value}>{mode.label}</option>
+                    ))}
+                  </select>
+                </Field>
+              )
+            }
+
+            if (setting.key === 'hospital_logo_url' || setting.key.endsWith('_image_url')) {
               return (
                 <ImageSettingField
                   key={setting.key}

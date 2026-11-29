@@ -46,6 +46,7 @@ import type {
   LabDeviceValue,
   LabOrderItem,
   LabWorklistOrder,
+  Setting,
 } from '@/lib/types'
 
 type RangeFlag = { label: string; tone: BadgeTone; code: string }
@@ -203,11 +204,38 @@ function ringStyle(order: LabWorklistOrder): { shell: string; badge: string; lab
   }
 }
 
-function paymentBadge(payment: LabWorklistOrder['payment']): { label: string; tone: BadgeTone } {
+function paymentBadge(order: LabWorklistOrder | null): { label: string; tone: BadgeTone } {
+  if (!order || !order.items.length) return { label: 'لا توجد فاتورة', tone: 'neutral' }
+
+  const hasUnpaidItem = order.items.some((item) => item.is_paid === false)
+  const payment = order.payment
+
+  if (hasUnpaidItem) {
+    if (payment?.status === 'partial') {
+      return { label: `مدفوع جزئياً (${payment.balance})`, tone: 'warning' }
+    }
+    return { label: 'غير مدفوع', tone: 'danger' }
+  }
+
   if (!payment) return { label: 'لا توجد فاتورة', tone: 'neutral' }
   if (payment.status === 'paid') return { label: 'مدفوع', tone: 'success' }
   if (payment.status === 'partial') return { label: `مدفوع جزئياً (${payment.balance})`, tone: 'warning' }
-  return { label: 'غير مدفوع', tone: 'danger' }
+  return { label: 'مدفوع', tone: 'success' }
+}
+
+function settingFlag(settings: Setting[] | undefined, key: string, fallback = false): boolean {
+  const value = settings?.find((setting) => setting.key === key)?.value
+  if (value == null) return fallback
+  if (typeof value === 'boolean') return value
+  return ['1', 'true', 'yes'].includes(String(value).trim().toLowerCase())
+}
+
+function reportImageClass(mode: string): string {
+  return mode === 'wide' || mode === 'stretch' ? mode : ''
+}
+
+function itemIsPaid(item: LabOrderItem): boolean {
+  return item.is_paid !== false
 }
 
 function messageTone(status: string): BadgeTone {
@@ -279,6 +307,36 @@ function draftFromItem(item: LabOrderItem): ItemDraft {
   }
 }
 
+function hasResultValue(value: unknown): boolean {
+  return String(value ?? '').trim().length > 0
+}
+
+function storedParameterValue(item: LabOrderItem, parameterId: number): string | null | undefined {
+  return item.values?.find((value) => value.lab_test_parameter_id === parameterId)?.value
+}
+
+function itemHasPrintableValue(item: LabOrderItem): boolean {
+  const parameters = item.test?.parameters ?? []
+  if (parameters.length) {
+    return parameters.some((parameter) => hasResultValue(storedParameterValue(item, parameter.id)))
+  }
+
+  return hasResultValue(item.result_value)
+}
+
+function printableItemFlags(item: LabOrderItem): RangeFlag[] {
+  const parameters = item.test?.parameters ?? []
+  if (parameters.length) {
+    return parameters
+      .filter((parameter) => hasResultValue(storedParameterValue(item, parameter.id)))
+      .map((parameter) => evaluateFlag(storedParameterValue(item, parameter.id), parameter.reference_range))
+  }
+
+  return hasResultValue(item.result_value)
+    ? [evaluateFlag(item.result_value, item.test?.reference_range)]
+    : []
+}
+
 function devicesForOrder(order: LabWorklistOrder): LabDevice[] {
   const devices = new Map<number, LabDevice>()
   for (const item of order.items) {
@@ -332,11 +390,28 @@ export function ResultEntryWorkspace() {
   const parameters = selectedItem?.test?.parameters ?? []
   const draft = selectedItem ? (drafts[selectedItem.id] ?? draftFromItem(selectedItem)) : emptyDraft()
   const mappedDevices = selectedOrder ? devicesForOrder(selectedOrder) : []
-  const payment = paymentBadge(selectedOrder?.payment)
+  const payment = paymentBadge(selectedOrder)
   const status = selectedItem ? itemStatus(selectedItem) : { label: 'فارغة', tone: 'neutral' as BadgeTone }
   const canPrint = Boolean(selectedOrder?.all_approved && selectedOrder.items.length)
   const selectedIsApproved = selectedItem?.status === 'approved'
   const resultFlag = evaluateFlag(draft.resultValue, selectedItem?.test?.reference_range)
+
+  const labSettings = meta.data?.settings
+  const allowEmptyResults = settingFlag(labSettings, 'lab_allow_empty_results')
+  const allowUnpaidApproval = settingFlag(labSettings, 'lab_allow_unpaid_approval')
+  const allItemsPaid = Boolean(selectedOrder && items.every(itemIsPaid))
+  const allItemsHaveValues = Boolean(selectedOrder && items.every((item) => itemHasValues(item, drafts)))
+
+  const approveAllReason = !canApprove
+    ? 'ليس لديك صلاحية اعتماد نتائج المختبر.'
+    : !allowUnpaidApproval && !allItemsPaid
+      ? 'لا يمكن اعتماد العينة لأن بعض فحوصاتها غير مدفوعة.'
+      : !allowEmptyResults && !allItemsHaveValues
+        ? 'لا يمكن اعتماد العينة لأن بعض حقول النتائج فارغة.'
+        : ''
+  const canApproveAll = Boolean(
+    selectedOrder && items.length && canApprove && !canPrint && !approveAllReason,
+  )
 
   useEffect(() => {
     setDrafts((prev) => {
@@ -639,6 +714,33 @@ export function ResultEntryWorkspace() {
     onError: (error) => toast.error(parseApiError(error).message || 'تعذر تسجيل الطباعة'),
   })
 
+  const approveAllMutation = useMutation({
+    mutationFn: async (order: LabWorklistOrder) => {
+      for (const item of order.items) {
+        if (item.status !== 'approved') {
+          await persistResult(item)
+        }
+      }
+
+      const { data } = await api.post<ApiEnvelope<LabWorklistOrder>>(
+        `/lab-orders/${order.id}/approve-all`,
+      )
+      return data.data
+    },
+    onSuccess: (approvedOrder) => {
+      toast.success('تم اعتماد كل نتائج العينة')
+      invalidateWorklist()
+      const baseOrder = selectedOrder ?? approvedOrder
+      const reportOrder: LabWorklistOrder = {
+        ...baseOrder,
+        ...approvedOrder,
+        items: approvedOrder.items ?? baseOrder.items ?? [],
+      }
+      printResult(undefined, reportOrder)
+    },
+    onError: (error) => toast.error(parseApiError(error).message || 'تعذر اعتماد نتائج العينة'),
+  })
+
   function clearFields() {
     if (!selectedItem) return
 
@@ -659,11 +761,18 @@ export function ResultEntryWorkspace() {
     toast.success('تم تفريغ حقول الإدخال')
   }
 
-  function printResult(onlyItem?: LabOrderItem) {
-    if (!selectedOrder) return
-    if (onlyItem ? onlyItem.status !== 'approved' : !canPrint) return
-    const order = selectedOrder
-    const printableItems = onlyItem ? [onlyItem] : order.items
+  function printResult(onlyItem?: LabOrderItem, orderOverride?: LabWorklistOrder) {
+    const order = orderOverride ?? selectedOrder
+    if (!order) return
+    const wholeSampleApproved = Boolean(
+      order.all_approved || order.items.every((item) => item.status === 'approved'),
+    )
+    if (onlyItem ? onlyItem.status !== 'approved' : !wholeSampleApproved) return
+    const printableItems = (onlyItem ? [onlyItem] : order.items).filter(itemHasPrintableValue)
+    if (!printableItems.length) {
+      toast.error('لا توجد قيم نتائج لطباعتها')
+      return
+    }
 
     const settings = meta.data?.settings ?? []
     const settingValue = (key: string): string => {
@@ -673,13 +782,16 @@ export function ResultEntryWorkspace() {
 
     const logoUrl = settingValue('hospital_logo_url')
     const headerUrl = settingValue('lab_report_header_image_url')
+    const headerMode = settingValue('lab_report_header_display_mode') || 'normal'
     const footerUrl = settingValue('lab_report_footer_image_url')
+    const footerMode = settingValue('lab_report_footer_display_mode') || 'normal'
     const watermarkUrl = settingValue('lab_report_watermark_image_url')
+    const watermarkMode = settingValue('lab_report_watermark_display_mode') || 'normal'
     const hospitalName = settingValue('hospital_name_en') || 'Scarlet General Hospital'
     const hospitalAddress = settingValue('hospital_address_en') || ''
     const hospitalPhone = settingValue('hospital_phone') || ''
     const printedAt = new Date().toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })
-    const patientName = order.patient?.full_name_ar || order.patient?.display_name || '—'
+    const patientName = patientDisplayName(order.patient, 'ar')
     const genderArabic = order.patient?.gender === 'female' ? 'أنثى' : order.patient?.gender === 'male' ? 'ذكر' : '—'
     const ageArabic = order.patient?.age != null ? `${order.patient.age} سنة` : '—'
     const addressArabic = order.patient?.address || '—'
@@ -698,44 +810,42 @@ export function ResultEntryWorkspace() {
     const sections = printableItems
       .map((item, itemIndex) => {
         const parameters = item.test?.parameters ?? []
-        const storedValues = item.values ?? []
+        const filledParameters = parameters.filter((parameter) =>
+          hasResultValue(storedParameterValue(item, parameter.id)),
+        )
 
-        const rows = parameters.length
-          ? parameters
+        const rows = filledParameters.length
+          ? filledParameters
               .map((parameter, index) => {
-                const value = storedValues.find((entry) => entry.lab_test_parameter_id === parameter.id)
-                const flag = englishFlag(evaluateFlag(value?.value, parameter.reference_range))
+                const value = storedParameterValue(item, parameter.id)
+                const flag = englishFlag(evaluateFlag(value, parameter.reference_range))
                 return `<tr>
                   <td class="num">${index + 1}</td>
                   <td dir="ltr">${escapeHtml(parameter.code ?? '—')}</td>
-                  <td class="value" dir="ltr"><strong>${escapeHtml(value?.value ?? '—')}</strong></td>
+                  <td class="value" dir="ltr"><strong>${escapeHtml(value ?? '—')}</strong></td>
                   <td dir="ltr">${escapeHtml(parameter.unit ?? '—')}</td>
                   <td dir="ltr">${escapeHtml(parameter.reference_range ?? '—')}</td>
                   <td><span class="flag ${flag.tone}">${escapeHtml(flag.label)}</span></td>
                 </tr>`
               })
               .join('')
-          : (() => {
-              const flag = englishFlag(evaluateFlag(item.result_value, item.test?.reference_range))
-              return `<tr>
-                <td class="num">1</td>
-                <td dir="ltr">${escapeHtml(item.test?.code ?? '—')}</td>
-                <td class="value" dir="ltr"><strong>${escapeHtml(item.result_value ?? '—')}</strong></td>
-                <td dir="ltr">${escapeHtml(item.result_unit ?? item.test?.unit ?? '—')}</td>
-                <td dir="ltr">${escapeHtml(item.test?.reference_range ?? '—')}</td>
-                <td><span class="flag ${flag.tone}">${escapeHtml(flag.label)}</span></td>
-              </tr>`
-            })()
+          : hasResultValue(item.result_value)
+            ? (() => {
+                const flag = englishFlag(evaluateFlag(item.result_value, item.test?.reference_range))
+                return `<tr>
+                  <td class="num">1</td>
+                  <td dir="ltr">${escapeHtml(item.test?.code ?? '—')}</td>
+                  <td class="value" dir="ltr"><strong>${escapeHtml(item.result_value ?? '—')}</strong></td>
+                  <td dir="ltr">${escapeHtml(item.result_unit ?? item.test?.unit ?? '—')}</td>
+                  <td dir="ltr">${escapeHtml(item.test?.reference_range ?? '—')}</td>
+                  <td><span class="flag ${flag.tone}">${escapeHtml(flag.label)}</span></td>
+                </tr>`
+              })()
+            : ''
 
-        const itemFlags = parameters.length
-          ? parameters.map((parameter) =>
-              evaluateFlag(
-                storedValues.find((entry) => entry.lab_test_parameter_id === parameter.id)?.value,
-                parameter.reference_range,
-              ),
-            )
-          : [evaluateFlag(item.result_value, item.test?.reference_range)]
-        const donut = donutInfo(itemFlags)
+        if (!rows) return ''
+
+        const donut = donutInfo(printableItemFlags(item))
 
         return `<section class="report-block">
   <div class="section-head">
@@ -777,7 +887,9 @@ export function ResultEntryWorkspace() {
   .toolbar button:hover { background: #6f1732; }
   .page { position: relative; width: 210mm; min-height: 297mm; margin: 18px auto; padding: 16mm 14mm; background: #fff; box-shadow: 0 8px 30px rgba(15, 23, 42, .12); overflow: hidden; }
   .watermark { position: absolute; inset: 0; display: grid; place-items: center; opacity: .10; pointer-events: none; z-index: 0; transform: rotate(-24deg); }
-  .watermark img { width: 75%; max-width: 520px; }
+  .watermark img { width: 75%; max-width: 520px; object-fit: contain; }
+   .watermark img.wide { width: 95%; max-width: none; }
+   .watermark img.stretch { width: 100%; height: 100%; max-width: none; object-fit: fill; }
   .watermark span { font-size: 72px; font-weight: 900; letter-spacing: 10px; color: var(--scarlet); }
   .content { position: relative; z-index: 1; }
   .brand-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; border-bottom: 3px solid var(--scarlet); padding-bottom: 12px; }
@@ -789,6 +901,8 @@ export function ResultEntryWorkspace() {
   .sample-box { text-align: right; font-size: 11px; line-height: 1.7; min-width: 170px; }
   .sample-box strong { font-size: 15px; color: var(--scarlet); }
   .banner { width: 100%; max-height: 90px; object-fit: contain; margin: 10px 0 4px; }
+   .banner.wide { max-height: 140px; object-fit: cover; }
+   .banner.stretch { width: 100%; height: 140px; max-height: none; object-fit: fill; }
   .patient-card { margin-top: 14px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; background: var(--soft); border: 1px solid #f0dde3; border-radius: 10px; padding: 10px; direction: rtl; }
   .patient-card .span-2 { grid-column: span 2; }
   .patient-item { display: flex; align-items: center; gap: 9px; min-width: 0; padding: 8px 10px; background: #fff; border: 1px solid #f0dde3; border-radius: 9px; }
@@ -834,6 +948,8 @@ export function ResultEntryWorkspace() {
   .signature { min-width: 180px; text-align: center; }
   .signature-line { border-top: 1px solid #111827; margin-top: 22px; padding-top: 4px; font-weight: 900; color: #111827; }
   .footer-image { max-height: 48px; max-width: 100%; object-fit: contain; }
+   .footer-image.wide { width: 100%; max-height: 80px; object-fit: contain; }
+   .footer-image.stretch { width: 100%; height: 80px; max-height: none; object-fit: fill; }
   @page { size: A4; margin: 0; }
   @media print {
     body { background: #fff; }
@@ -847,7 +963,7 @@ export function ResultEntryWorkspace() {
 <main class="page">
   <div class="watermark">
     ${watermarkUrl
-      ? `<img src="${escapeHtml(watermarkUrl)}" alt="watermark" />`
+      ? `<img class="${reportImageClass(watermarkMode)}" src="${escapeHtml(watermarkUrl)}" alt="watermark" />`
       : '<span>SCARLET</span>'}
   </div>
   <div class="content">
@@ -868,7 +984,7 @@ export function ResultEntryWorkspace() {
       </div>
     </header>
 
-    ${headerUrl ? `<img class="banner" src="${escapeHtml(headerUrl)}" alt="report header" />` : ''}
+    ${headerUrl ? `<img class="banner ${reportImageClass(headerMode)}" src="${escapeHtml(headerUrl)}" alt="report header" />` : ''}
 
     <section class="patient-card">
       <div class="span-2 patient-item">${pdfIcon('user')}<div class="patient-meta"><div class="label">اسم المريض</div><div class="value-text">${escapeHtml(patientName)}</div></div></div>
@@ -891,7 +1007,7 @@ export function ResultEntryWorkspace() {
       <div>
         <div>Total tests: ${printableItems.length} — All results entered and approved</div>
         ${hospitalAddress || hospitalPhone ? `<div style="margin-top:4px">${escapeHtml(hospitalAddress)}${hospitalAddress && hospitalPhone ? ' &nbsp;•&nbsp; ' : ''}${escapeHtml(hospitalPhone)}</div>` : ''}
-        ${footerUrl ? `<img class="footer-image" src="${escapeHtml(footerUrl)}" alt="report footer" />` : ''}
+        ${footerUrl ? `<img class="footer-image ${reportImageClass(footerMode)}" src="${escapeHtml(footerUrl)}" alt="report footer" />` : ''}
       </div>
       <div class="signature">
         Approved by
@@ -1097,6 +1213,13 @@ export function ResultEntryWorkspace() {
                 const active = item.id === selectedItem.id
                 const device = item.assigned_device
                 const isFetched = drafts[item.id]?.fetched
+                const itemApproveBlocked = !canApprove
+                  ? 'ليس لديك صلاحية اعتماد نتائج المختبر.'
+                  : !allowEmptyResults && !itemHasValues(item, drafts)
+                    ? 'أدخل قيمة هذا الفحص أولاً.'
+                    : !allowUnpaidApproval && !itemIsPaid(item)
+                      ? 'هذا الفحص غير مدفوع.'
+                      : ''
 
                 return (
                   <div
@@ -1135,13 +1258,14 @@ export function ResultEntryWorkspace() {
                       >
                         طباعة هذا الفحص
                       </ColorButton>
-                    ) : itemHasValues(item, drafts) && canApprove ? (
+                    ) : !itemApproveBlocked ? (
                       <ColorButton
                         tone="sky"
                         small
                         full
                         className="mt-2"
                         icon={CheckCircle2}
+                        title="اعتماد هذا الفحص فقط"
                         loading={approveMutation.isPending && approveMutation.variables?.id === item.id}
                         onClick={() => approveMutation.mutate(item)}
                       >
@@ -1348,18 +1472,18 @@ export function ResultEntryWorkspace() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                {!selectedIsApproved && canApprove ? (
+                {!canPrint ? (
                   <ColorButton
                     tone="emerald"
                     icon={CheckCircle2}
-                    loading={approveMutation.isPending && approveMutation.variables?.id === selectedItem.id}
-                    onClick={() => approveMutation.mutate(selectedItem)}
+                    disabled={!canApproveAll}
+                    title={approveAllReason || 'اعتماد كل فحوصات العينة وطباعتها'}
+                    loading={approveAllMutation.isPending}
+                    onClick={() => approveAllMutation.mutate(selectedOrder)}
                   >
-                    توقيع واعتماد
+                    اعتماد كل نتائج العينة
                   </ColorButton>
-                ) : null}
-
-                {selectedIsApproved ? (
+                ) : (
                   <ColorButton
                     tone="emerald"
                     icon={Printer}
@@ -1368,7 +1492,7 @@ export function ResultEntryWorkspace() {
                   >
                     طباعة النتيجة كاملة
                   </ColorButton>
-                ) : null}
+                )}
               </div>
             </div>
           </section>
@@ -1635,14 +1759,17 @@ function itemSummaryEn(item: LabOrderItem, drafts?: Record<number, ItemDraft>): 
   const draft = drafts?.[item.id]
   const parameters = item.test?.parameters ?? []
   const flags = parameters.length
-    ? parameters.map((parameter) =>
-        evaluateFlag(
-          draft?.values[parameter.id]
+    ? parameters
+        .map((parameter) => ({
+          parameter,
+          value: draft?.values[parameter.id]
             ?? item.values?.find((value) => value.lab_test_parameter_id === parameter.id)?.value,
-          parameter.reference_range,
-        ),
-      )
-    : [evaluateFlag(draft?.resultValue ?? item.result_value, item.test?.reference_range)]
+        }))
+        .filter((entry) => hasResultValue(entry.value))
+        .map((entry) => evaluateFlag(entry.value, entry.parameter.reference_range))
+    : hasResultValue(draft?.resultValue ?? item.result_value)
+      ? [evaluateFlag(draft?.resultValue ?? item.result_value, item.test?.reference_range)]
+      : []
 
   const abnormal = flags.filter((flag) => flag.tone === 'warning' || flag.tone === 'danger')
   if (!abnormal.length) {
