@@ -1079,6 +1079,7 @@ export interface ReceptionShiftTotals {
   by_user: Array<{ id: number | null; name: string; username: string; amount: number; count: number }>
   by_department: Array<{ id: number | null; name_ar: string; name_en?: string | null; amount: number; count: number }>
   by_insurance_provider: Array<{ id: number; name: string; amount: number; count: number }>
+  by_staff: Array<{ id: number; name: string; role: 'doctor' | 'nurse'; amount: number; count: number }>
 }
 
 export interface ReceptionShiftSummary {

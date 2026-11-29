@@ -1,10 +1,12 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import {
+  Banknote,
   Building2,
   Check,
+  FileBarChart,
   FlaskConical,
   Lock,
   MoreHorizontal,
@@ -32,7 +34,7 @@ import { Card } from '@/components/ui/Card'
 import { Field, Input, Select, Textarea } from '@/components/ui/Field'
 import { Modal } from '@/components/ui/Modal'
 import { PageHeader, TableSkeleton } from '@/components/ui/PageHeader'
-import { useAnyPermission, useMeta, usePermission } from '@/hooks/useMeta'
+import { useAnyPermission, useCurrentUser, useMeta, usePermission } from '@/hooks/useMeta'
 import { api, parseApiError } from '@/lib/api'
 import { useFinance } from '@/lib/finance'
 import { todayInput } from '@/lib/format'
@@ -105,6 +107,8 @@ const newPaymentRow = (methodId = ''): PaymentRow => ({
   payment_method_id: methodId,
   amount: '',
 })
+const resolvedPaymentRowsFn = (rows: PaymentRow[], target: number): PaymentRow[] =>
+  rows.length === 1 ? [{ ...rows[0], amount: target.toFixed(2) }] : rows
 
 const sectionMeta: Record<AddKind, { labelAr: string; labelEn: string; icon: typeof Stethoscope }> = {
   service: { labelAr: 'الخدمات', labelEn: 'Services', icon: Stethoscope },
@@ -116,7 +120,14 @@ export function ReceptionPage() {
   const { t } = useTranslation()
   const { locale, money, date, organization } = useFinance()
   const { data: meta } = useMeta()
+  const currentUser = useCurrentUser()
   const queryClient = useQueryClient()
+
+  useEffect(() => {
+    document.documentElement.classList.add('hide-scrollbar')
+    return () => document.documentElement.classList.remove('hide-scrollbar')
+  }, [])
+
   const canManageShift = usePermission('reception.shift.manage')
   const canDiscount = usePermission('reception.discount')
   const canManage = useAnyPermission(['reception.manage', 'payments.collect'])
@@ -150,6 +161,11 @@ export function ReceptionPage() {
   const [catalogForm, setCatalogForm] = useState<CatalogForm>(emptyCatalog)
   const [catalogOpen, setCatalogOpen] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<ItemTarget | null>(null)
+  const [payAllOpen, setPayAllOpen] = useState(false)
+  const [payAllRows, setPayAllRows] = useState<PaymentRow[]>([newPaymentRow()])
+  const [payAllPrint, setPayAllPrint] = useState(false)
+  const [cashModalOpen, setCashModalOpen] = useState(false)
+  const [reportModalOpen, setReportModalOpen] = useState(false)
 
   const settingValue = (key: string): unknown => {
     const setting = meta?.settings.find((item) => item.key === key)
@@ -182,6 +198,17 @@ export function ReceptionPage() {
   const shiftDate = shift?.shift?.shift_date ?? todayInput()
   const viewingHistory = selectedShiftId !== null && shift?.shift?.status === 'closed'
   const shiftOpen = shift?.shift?.status === 'open'
+
+  const shiftTotals = shift?.totals
+  const userShiftEntry = shiftTotals?.by_user.find((entry) => entry.id === currentUser?.id)
+  const userCollected = moneyNumber(Number(userShiftEntry?.amount ?? 0))
+  const userReceipts = Number(userShiftEntry?.count ?? 0)
+  const methodRevenue = shiftTotals?.by_payment_method ?? []
+  const staffByRole = shiftTotals?.by_staff ?? []
+  const doctorReceivables = staffByRole.filter((entry) => entry.role === 'doctor')
+  const nurseReceivables = staffByRole.filter((entry) => entry.role === 'nurse')
+  const receivablesTotal = moneyNumber(staffByRole.reduce((sum, entry) => sum + Number(entry.amount || 0), 0))
+  const netIncome = moneyNumber(Number(shiftTotals?.net ?? 0))
 
   const departmentsQuery = useQuery({
     queryKey: ['reception', 'departments', shiftDate],
@@ -302,6 +329,32 @@ export function ReceptionPage() {
     ?? selectedPatientVisits[0]?.patient.insurance_provider_id
   ))?.coverage_percent ?? 0)
 
+  const visitPaidAmount = (visit: ReceptionVisit) => moneyNumber(
+    (visit.payments ?? []).reduce((sum, payment) => sum + Number(payment.amount || 0), 0),
+  )
+  const visitPatientAmount = (visit: ReceptionVisit) => moneyNumber(
+    Number(visit.patient_amount ?? visit.amount ?? 0),
+  )
+
+  const patientTotals = useMemo(() => {
+    const total = moneyNumber(selectedPatientVisits.reduce((sum, visit) => sum + visitPatientAmount(visit), 0))
+    const paid = moneyNumber(selectedPatientVisits.reduce((sum, visit) => sum + visitPaidAmount(visit), 0))
+    return {
+      total,
+      paid,
+      remaining: moneyNumber(Math.max(0, total - paid)),
+      gross: moneyNumber(selectedPatientVisits.reduce((sum, visit) => sum + Number(visit.service_price ?? 0), 0)),
+      discount: moneyNumber(selectedPatientVisits.reduce((sum, visit) => sum + Number(visit.discount_amount ?? 0), 0)),
+      insurance: moneyNumber(selectedPatientVisits.reduce((sum, visit) => sum + Number(visit.insurance_company_amount ?? 0), 0)),
+    }
+  }, [selectedPatientVisits])
+
+  const payAllVisits = selectedPatientVisits.filter((visit) =>
+    moneyNumber(visitPatientAmount(visit) - visitPaidAmount(visit)) > 0.01)
+  const payAllTarget = moneyNumber(payAllVisits.reduce((sum, visit) => sum + visitPatientAmount(visit), 0))
+  const resolvedPayAllRows = resolvedPaymentRowsFn(payAllRows, payAllTarget)
+  const payAllEntered = moneyNumber(resolvedPayAllRows.reduce((sum, row) => sum + (Number(row.amount) || 0), 0))
+
   const draftItems = useMemo<DraftItem[]>(() => {
     const result: DraftItem[] = []
     for (const service of services) {
@@ -338,8 +391,9 @@ export function ReceptionPage() {
   }, [services, labTests, studies, serviceIds, labIds, studyIds, locale])
 
   const draftGross = moneyNumber(draftItems.reduce((sum, item) => sum + item.price, 0))
-  const paidTotal = moneyNumber(paymentRows.reduce((sum, row) => sum + (Number(row.amount) || 0), 0))
   const paymentTarget = actionTarget ? moneyNumber(Number(actionTarget.visit.patient_amount ?? actionTarget.visit.amount ?? 0)) : 0
+  const resolvedPaymentRows = resolvedPaymentRowsFn(paymentRows, paymentTarget)
+  const paidTotal = moneyNumber(resolvedPaymentRows.reduce((sum, row) => sum + (Number(row.amount) || 0), 0))
 
   const catalogItems = addKind === 'service' ? services : addKind === 'lab' ? labTests : studies
   const selectedCatalogIds = addKind === 'service' ? serviceIds : addKind === 'lab' ? labIds : studyIds
@@ -594,7 +648,7 @@ export function ReceptionPage() {
       const { data } = await api.post<ApiEnvelope<ReceptionVisit>>(
         `/reception/visits/${actionTarget.visit.id}/payments`,
         {
-          payments: paymentRows
+          payments: resolvedPaymentRows
             .filter((row) => Number(row.amount) > 0)
             .map((row) => ({
               payment_method_id: Number(row.payment_method_id),
@@ -611,6 +665,32 @@ export function ReceptionPage() {
       invalidateReception()
       toast.success(locale === 'ar' ? 'تم السداد وتحديث الإيصال' : 'Payment collected and receipt updated')
       if (shouldPrint || autoPrint) printReceipt(visit)
+    },
+    onError: (error) => toast.error(parseApiError(error).message),
+  })
+
+  const payAllMutation = useMutation({
+    mutationFn: async () => {
+      if (payAllVisits.length === 0) throw new Error('No unpaid receipts')
+      const { data } = await api.post<ApiEnvelope<ReceptionVisit[]>>('/reception/visits/pay-all', {
+        visit_ids: payAllVisits.map((visit) => visit.id),
+        payments: resolvedPayAllRows
+          .filter((row) => Number(row.amount) > 0)
+          .map((row) => ({
+            payment_method_id: Number(row.payment_method_id),
+            amount: Number(row.amount),
+          })),
+      })
+      return data.data
+    },
+    onSuccess: (visits) => {
+      const shouldPrint = payAllPrint
+      setPayAllOpen(false)
+      setPayAllRows([newPaymentRow(methods[0] ? String(methods[0].id) : '')])
+      setPayAllPrint(false)
+      invalidateReception()
+      toast.success(locale === 'ar' ? 'تم سداد كل المستحقات' : 'All outstanding receipts paid')
+      if (shouldPrint || autoPrint) visits.forEach((visit) => printReceipt(visit))
     },
     onError: (error) => toast.error(parseApiError(error).message),
   })
@@ -692,6 +772,20 @@ export function ReceptionPage() {
     })))
   }
 
+  const splitPaymentTarget = () => {
+    setPaymentRows((rows) => [
+      { ...rows[0], amount: '' },
+      newPaymentRow(methods[0] ? String(methods[0].id) : ''),
+    ])
+  }
+
+  const splitPayAll = () => {
+    setPayAllRows((rows) => [
+      { ...rows[0], amount: '' },
+      newPaymentRow(methods[0] ? String(methods[0].id) : ''),
+    ])
+  }
+
   const selectShift = (id: string) => {
     setSelectedShiftId(id ? Number(id) : null)
     setSelectedDepartmentId('')
@@ -737,6 +831,19 @@ export function ReceptionPage() {
         : [newPaymentRow(methods[0] ? String(methods[0].id) : '')])
       setPrintAfterCharge(false)
     }
+  }
+
+  const openPayAll = () => {
+    setPayAllRows([newPaymentRow(methods[0] ? String(methods[0].id) : '')])
+    setPayAllPrint(false)
+    setPayAllOpen(true)
+  }
+
+  const fillPayAll = () => {
+    setPayAllRows((rows) => rows.map((row, index) => ({
+      ...row,
+      amount: index === 0 ? payAllTarget.toFixed(2) : '',
+    })))
   }
 
   const catalogTitle = catalogKind === 'services'
@@ -921,9 +1028,53 @@ export function ReceptionPage() {
     )
   }
 
+  const revenueCard = (
+    <Card className="shrink-0 overflow-hidden rounded-2xl">
+      <div className="grid gap-0 sm:grid-cols-2">
+        <button
+          type="button"
+          onClick={() => setCashModalOpen(true)}
+          className="flex items-center gap-3 border-b border-line p-3 text-right transition hover:bg-surface-muted/40 sm:border-e sm:border-b-0"
+        >
+          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-success-50 text-success-700">
+            <Banknote className="h-5 w-5" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-sm font-extrabold text-ink">
+              {locale === 'ar' ? 'إيرادات الوردية' : 'Shift revenue'}
+            </span>
+            <span className="mt-0.5 block truncate text-[11px] text-ink-muted">
+              {locale === 'ar' ? 'المستخدم · طرق الدفع' : 'User · payment methods'}
+            </span>
+          </span>
+          <Badge tone="success">{money(userCollected)}</Badge>
+        </button>
+        <button
+          type="button"
+          onClick={() => setReportModalOpen(true)}
+          className="flex items-center gap-3 p-3 text-right transition hover:bg-surface-muted/40"
+        >
+          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-scarlet-50 text-scarlet-700">
+            <FileBarChart className="h-5 w-5" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-sm font-extrabold text-ink">
+              {locale === 'ar' ? 'تقرير المستخدم' : 'User report'}
+            </span>
+            <span className="mt-0.5 block truncate text-[11px] text-ink-muted">
+              {locale === 'ar' ? 'الإيراد · الاستحقاقات · الصافي' : 'Revenue · dues · net'}
+            </span>
+          </span>
+          <Badge tone="info">{money(netIncome)}</Badge>
+        </button>
+      </div>
+    </Card>
+  )
+
   return (
     <div className="space-y-4">
-      <PageHeader
+      <div className="sticky top-0 z-20 -mx-1 space-y-3 border-b border-line bg-surface/95 px-1 py-3 shadow-sm backdrop-blur">
+        <PageHeader
         title={t('nav.reception')}
         subtitle={locale === 'ar'
           ? 'الأقسام ← المرضى ← الخدمات والفحوصات والأشعة، من نافذة واحدة'
@@ -951,13 +1102,13 @@ export function ReceptionPage() {
           )}
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <p className="text-sm font-extrabold text-ink">
+              <p className="text-base font-extrabold text-ink sm:text-lg">
                 {shiftOpen ? (locale === 'ar' ? 'الوردية مفتوحة' : 'Shift is open') : (locale === 'ar' ? 'لا توجد وردية مفتوحة' : 'No open shift')}
               </p>
               <Badge tone={shiftOpen ? 'success' : 'neutral'} dot>{shiftNumber}</Badge>
               {viewingHistory ? <Badge tone="warning">{locale === 'ar' ? 'ورديات سابقة' : 'History'}</Badge> : null}
             </div>
-            <p className="mt-0.5 truncate text-[11px] text-ink-muted">
+            <p className="mt-1 truncate text-xs font-semibold text-ink-muted">
               {shift?.shift
                 ? `${locale === 'ar' ? 'فتحت بواسطة' : 'Opened by'} ${shift.shift.opened_by_name ?? '—'} · ${date(shift.shift.opened_at)}`
                 : (locale === 'ar' ? 'افتح وردية جديدة قبل تسجيل المرضى.' : 'Open a new shift before registering patients.')}
@@ -970,7 +1121,7 @@ export function ReceptionPage() {
             value={selectedShiftId ? String(selectedShiftId) : ''}
             onChange={(event) => selectShift(event.target.value)}
             aria-label={locale === 'ar' ? 'عرض وردية' : 'View shift'}
-            className="h-9 min-w-[180px] text-xs"
+            className="h-10 min-w-[200px] text-sm font-semibold"
           >
             <option value="">{locale === 'ar' ? 'الوردية الحالية' : 'Current shift'}</option>
             {(shiftsQuery.data ?? []).map((item) => (
@@ -986,10 +1137,10 @@ export function ReceptionPage() {
       </div>
 
       <Card className="rounded-2xl">
-        <div className="flex items-center justify-between gap-2 border-b border-line bg-surface-muted/30 px-3 py-2">
+        <div className="flex items-center justify-between gap-2 border-b border-line bg-surface-muted/30 px-4 py-2.5">
           <div className="flex items-center gap-2">
-            <Building2 className="h-3.5 w-3.5 text-scarlet-700" />
-            <h2 className="text-xs font-extrabold text-ink">{locale === 'ar' ? 'الأقسام المفتوحة' : 'Open departments'}</h2>
+            <Building2 className="h-4 w-4 text-scarlet-700" />
+            <h2 className="text-sm font-extrabold text-ink">{locale === 'ar' ? 'الأقسام المفتوحة' : 'Open departments'}</h2>
             <Badge tone={openDepartments.length > 0 ? 'success' : 'neutral'}>{openDepartments.length}</Badge>
           </div>
           <button
@@ -997,22 +1148,22 @@ export function ReceptionPage() {
             onClick={() => setDepartmentsModalOpen(true)}
             disabled={! shiftOpen}
             title={locale === 'ar' ? 'فتح قسم' : 'Open department'}
-            className="grid h-8 w-8 place-items-center rounded-lg bg-scarlet-800 text-white transition hover:bg-scarlet-900 disabled:cursor-not-allowed disabled:opacity-50"
+            className="grid h-9 w-9 place-items-center rounded-lg bg-scarlet-800 text-white transition hover:bg-scarlet-900 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            <Unlock className="h-3.5 w-3.5" />
+            <Unlock className="h-4 w-4" />
           </button>
         </div>
-        <div className="p-2.5">
+        <div className="max-h-32 overflow-y-auto p-3">
           {! shiftOpen ? (
-            <div className="rounded-lg bg-surface-muted/50 px-2 py-3 text-center text-[11px] text-ink-muted">
+            <div className="rounded-lg bg-surface-muted/50 px-3 py-4 text-center text-xs font-semibold text-ink-muted">
               {locale === 'ar' ? 'افتح الوردية أولاً لعرض الأقسام.' : 'Open a shift first to show departments.'}
             </div>
           ) : openDepartments.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-line px-2 py-3 text-center text-[11px] text-ink-muted">
+            <div className="rounded-lg border border-dashed border-line px-3 py-4 text-center text-xs font-semibold text-ink-muted">
               {locale === 'ar' ? 'لا توجد أقسام مفتوحة حالياً.' : 'No departments are open right now.'}
             </div>
           ) : (
-            <div className="grid gap-1.5 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
               {openDepartments.map((openDepartment) => {
                 const active = String(openDepartment.department_id) === selectedDepartmentId
                 const count = patientCounts.get(openDepartment.department_id)?.size ?? 0
@@ -1021,24 +1172,24 @@ export function ReceptionPage() {
                     key={openDepartment.id}
                     type="button"
                     onClick={() => selectDepartment(openDepartment.department_id)}
-                    className={`flex items-center gap-2 rounded-lg border px-2 py-1.5 text-right transition ${
+                    className={`flex items-center gap-2.5 rounded-lg border px-3 py-2 text-right transition ${
                       active ? 'border-scarlet-500 bg-scarlet-50' : 'border-line bg-surface hover:border-scarlet-200'
                     }`}
                   >
-                    <span className="grid h-7 w-7 shrink-0 place-items-center rounded-md bg-success-50 text-success-700">
-                      <Building2 className="h-3.5 w-3.5" />
+                    <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-success-50 text-success-700">
+                      <Building2 className="h-4 w-4" />
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[11px] font-bold text-ink">
+                      <span className="block truncate text-sm font-extrabold text-ink">
                         {locale === 'ar'
                           ? openDepartment.name_ar || openDepartment.name_en
                           : openDepartment.name_en || openDepartment.name_ar}
                       </span>
-                      <span className="block text-[9px] text-ink-muted">
+                      <span className="block truncate text-[11px] font-semibold text-ink-muted">
                         {openDepartment.opened_by_name ?? '—'} · {date(openDepartment.opened_at)}
                       </span>
                     </span>
-                    <span className="rounded-md bg-scarlet-50 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-scarlet-700">
+                    <span className="rounded-md bg-scarlet-50 px-2 py-1 text-xs font-extrabold tabular-nums text-scarlet-700">
                       {count} {locale === 'ar' ? 'مريض' : 'pts'}
                     </span>
                   </button>
@@ -1048,25 +1199,30 @@ export function ReceptionPage() {
           )}
         </div>
       </Card>
+      </div>
 
       {! selectedDepartment ? (
-        <Card className="p-8 text-center">
-          <div className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-scarlet-50 text-scarlet-700">
-            <UserRound className="h-5 w-5" />
-          </div>
-          <h2 className="mt-3 text-base font-extrabold text-ink">
-            {locale === 'ar' ? 'اختر قسماً مفتوحاً للبدء' : 'Choose an open department to begin'}
-          </h2>
-          <p className="mx-auto mt-1.5 max-w-md text-xs text-ink-muted">
-            {locale === 'ar'
-              ? 'اضغط على القسم من البطاقة أعلاه، أو افتح نافذة الأقسام لتفعيل قسم جديد.'
-              : 'Choose a department from the card above, or open the departments window to activate a new one.'}
-          </p>
-        </Card>
+        <div className="mx-auto grid w-full max-w-[1400px] gap-4">
+          {revenueCard}
+          <Card className="p-8 text-center">
+            <div className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-scarlet-50 text-scarlet-700">
+              <UserRound className="h-5 w-5" />
+            </div>
+            <h2 className="mt-3 text-base font-extrabold text-ink">
+              {locale === 'ar' ? 'اختر قسماً مفتوحاً للبدء' : 'Choose an open department to begin'}
+            </h2>
+            <p className="mx-auto mt-1.5 max-w-md text-xs text-ink-muted">
+              {locale === 'ar'
+                ? 'اضغط على القسم من البطاقة أعلاه، أو افتح نافذة الأقسام لتفعيل قسم جديد.'
+                : 'Choose a department from the card above, or open the departments window to activate a new one.'}
+            </p>
+          </Card>
+        </div>
       ) : (
-        <div className="grid items-start gap-4 xl:grid-cols-[minmax(380px,42%)_minmax(0,1fr)]">
-          <Card className="overflow-hidden rounded-2xl">
-            <div className="flex items-center justify-between gap-3 border-b border-line bg-surface-muted/40 px-4 py-3">
+        <div className="mx-auto grid w-full max-w-[1400px] items-stretch gap-4 xl:grid-cols-[minmax(320px,34%)_minmax(0,1fr)]">
+          <div className="flex h-[calc(100vh-310px)] min-h-[460px] flex-col gap-4">
+            <Card className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl">
+            <div className="flex shrink-0 items-center justify-between gap-3 border-b border-line bg-surface-muted/40 px-4 py-3">
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <Building2 className="h-5 w-5 shrink-0 text-scarlet-700" />
@@ -1081,7 +1237,7 @@ export function ReceptionPage() {
               </Badge>
             </div>
 
-            <div className="p-3">
+            <div className="flex-1 space-y-3 overflow-y-auto p-3">
               <Button
                 className="w-full"
                 size="sm"
@@ -1174,10 +1330,12 @@ export function ReceptionPage() {
               )}
             </div>
           </Card>
+          {revenueCard}
+          </div>
 
           {selectedGroup && selectedPatientVisits[0] ? (
-            <Card className="w-full rounded-2xl xl:max-w-[820px]">
-              <div className="flex flex-wrap items-start justify-between gap-2 border-b border-line bg-surface-muted/30 px-4 py-3">
+            <Card className="flex h-[calc(100vh-310px)] min-h-[460px] w-full flex-col overflow-hidden rounded-2xl">
+              <div className="flex shrink-0 flex-wrap items-start justify-between gap-2 border-b border-line bg-surface-muted/30 px-4 py-3">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <h2 className="text-base font-extrabold text-ink">{selectedGroup.patient.name_ar || selectedGroup.patient.name_en}</h2>
@@ -1196,10 +1354,49 @@ export function ReceptionPage() {
                 </Button>
               </div>
 
-              <div className="space-y-3 p-4">
+              <div className="flex-1 space-y-3 overflow-y-auto p-4">
                 {renderSection('service')}
                 {renderSection('lab')}
                 {renderSection('radiology')}
+              </div>
+
+              <div className="shrink-0 border-t border-line bg-surface-muted/30 px-4 py-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs font-bold text-ink">
+                    <span>
+                      {locale === 'ar' ? 'الإجمالي' : 'Total'}:{' '}
+                      <b className="text-scarlet-800">{money(patientTotals.total)}</b>
+                    </span>
+                    <span>
+                      {locale === 'ar' ? 'المدفوع' : 'Paid'}:{' '}
+                      <b className="text-success-700">{money(patientTotals.paid)}</b>
+                    </span>
+                    <span>
+                      {locale === 'ar' ? 'المتبقي' : 'Remaining'}:{' '}
+                      <b className="text-danger-600">{money(patientTotals.remaining)}</b>
+                    </span>
+                  </div>
+                  <Button
+                    size="sm"
+                    onClick={openPayAll}
+                    disabled={payAllVisits.length === 0 || ! selectedPatientVisits.some(canEditVisit)}
+                    loading={payAllMutation.isPending}
+                  >
+                    <Wallet className="h-4 w-4" />
+                    {locale === 'ar' ? 'دفع الكل' : 'Pay all'}
+                  </Button>
+                </div>
+                {patientTotals.discount > 0 || patientTotals.insurance > 0 ? (
+                  <p className="mt-2 text-[11px] text-ink-muted">
+                    {patientTotals.discount > 0
+                      ? `${locale === 'ar' ? 'الخصم' : 'Discount'}: ${money(patientTotals.discount)}`
+                      : ''}
+                    {patientTotals.discount > 0 && patientTotals.insurance > 0 ? ' · ' : ''}
+                    {patientTotals.insurance > 0
+                      ? `${locale === 'ar' ? 'تحمل التأمين' : 'Insurance share'}: ${money(patientTotals.insurance)}`
+                      : ''}
+                  </p>
+                ) : null}
               </div>
             </Card>
           ) : (
@@ -1449,7 +1646,7 @@ export function ReceptionPage() {
                 : updateItemMutation.isPending}
               disabled={actionTarget?.mode === 'payment' && (
                 paymentTarget <= 0
-                || paymentRows.some((row) => ! row.payment_method_id)
+                || resolvedPaymentRows.some((row) => ! row.payment_method_id)
                 || Math.abs(paidTotal - paymentTarget) > 0.01
               )}
             >
@@ -1470,10 +1667,21 @@ export function ReceptionPage() {
             {actionTarget.mode === 'payment' ? (
               <div className="rounded-xl border border-line p-3">
                 <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-xs font-extrabold text-ink">{locale === 'ar' ? 'تقسيم الدفع' : 'Payment split'}</p>
-                  <Button type="button" size="sm" variant="ghost" onClick={fillPaymentTarget} disabled={paymentTarget <= 0}>
-                    {locale === 'ar' ? 'المبلغ كاملاً' : 'Fill full amount'}
-                  </Button>
+                  <p className="text-xs font-extrabold text-ink">
+                    {paymentRows.length > 1
+                      ? (locale === 'ar' ? 'تقسيم الدفع' : 'Payment split')
+                      : (locale === 'ar' ? 'طريقة السداد' : 'Payment method')}
+                  </p>
+                  {paymentRows.length === 1 ? (
+                    <Button type="button" size="sm" variant="outline" onClick={splitPaymentTarget} disabled={paymentTarget <= 0}>
+                      <Plus className="h-3.5 w-3.5" />
+                      {locale === 'ar' ? 'تقسيم الدفع' : 'Split payment'}
+                    </Button>
+                  ) : (
+                    <Button type="button" size="sm" variant="ghost" onClick={fillPaymentTarget} disabled={paymentTarget <= 0}>
+                      {locale === 'ar' ? 'المبلغ كاملاً' : 'Fill full amount'}
+                    </Button>
+                  )}
                 </div>
                 <div className="space-y-2">
                   {paymentRows.map((row) => (
@@ -1486,14 +1694,20 @@ export function ReceptionPage() {
                         <option value="">{locale === 'ar' ? 'طريقة الدفع' : 'Payment method'}</option>
                         {methods.map((method) => <option key={method.id} value={method.id}>{itemName(method, locale)}</option>)}
                       </Select>
-                      <Input
-                        type="number"
-                        min={0}
-                        value={row.amount}
-                        onChange={(event) => setPaymentRows((rows) => rows.map((item) => item.key === row.key ? { ...item, amount: event.target.value } : item))}
-                        placeholder="0"
-                        className="h-9 w-28 text-xs"
-                      />
+                      {paymentRows.length > 1 ? (
+                        <Input
+                          type="number"
+                          min={0}
+                          value={row.amount}
+                          onChange={(event) => setPaymentRows((rows) => rows.map((item) => item.key === row.key ? { ...item, amount: event.target.value } : item))}
+                          placeholder="0"
+                          className="h-9 w-28 text-xs"
+                        />
+                      ) : (
+                        <span className="grid h-9 w-28 place-items-center rounded-lg bg-surface-muted px-2 text-xs font-extrabold tabular-nums text-ink">
+                          {money(paymentTarget)}
+                        </span>
+                      )}
                       {paymentRows.length > 1 ? (
                         <button
                           type="button"
@@ -1507,11 +1721,17 @@ export function ReceptionPage() {
                     </div>
                   ))}
                 </div>
-                <div className="mt-3 flex flex-wrap items-center gap-2">
-                  <Button type="button" size="sm" variant="outline" onClick={() => setPaymentRows((rows) => [...rows, newPaymentRow(methods[0] ? String(methods[0].id) : '')])}>
-                    <Plus className="h-3.5 w-3.5" />
-                    {locale === 'ar' ? 'طريقة دفع أخرى' : 'Another method'}
-                  </Button>
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                  {paymentRows.length > 1 ? (
+                    <Button type="button" size="sm" variant="outline" onClick={() => setPaymentRows((rows) => [...rows, newPaymentRow(methods[0] ? String(methods[0].id) : '')])}>
+                      <Plus className="h-3.5 w-3.5" />
+                      {locale === 'ar' ? 'طريقة دفع أخرى' : 'Another method'}
+                    </Button>
+                  ) : (
+                    <span className="text-[11px] text-ink-muted">
+                      {locale === 'ar' ? 'سيتم تحصيل المبلغ كاملاً بالطريقة المختارة.' : 'The full amount will be collected with the selected method.'}
+                    </span>
+                  )}
                   <span className="text-[11px] text-ink-muted">
                     {locale === 'ar' ? 'المطلوب' : 'Due'}: <b className="text-ink">{money(paymentTarget)}</b>
                     {' · '}
@@ -1621,6 +1841,270 @@ export function ReceptionPage() {
             </p>
           </div>
         ) : null}
+      </Modal>
+
+      <Modal
+        open={payAllOpen}
+        onClose={() => setPayAllOpen(false)}
+        title={locale === 'ar' ? 'دفع كل المستحقات' : 'Pay all outstanding'}
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setPayAllOpen(false)}>{locale === 'ar' ? 'إلغاء' : 'Cancel'}</Button>
+            <Button
+              onClick={() => payAllMutation.mutate()}
+              loading={payAllMutation.isPending}
+              disabled={payAllTarget <= 0
+                || resolvedPayAllRows.some((row) => ! row.payment_method_id)
+                || Math.abs(payAllEntered - payAllTarget) > 0.01}
+            >
+              <Wallet className="h-4 w-4" />
+              {locale === 'ar' ? 'دفع الكل' : 'Pay all'}
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <p className="rounded-xl bg-surface-muted/50 px-3 py-2 text-xs font-bold text-ink">
+            {locale === 'ar' ? 'عدد الإيصالات' : 'Receipts'}: {payAllVisits.length}
+            {' · '}
+            {locale === 'ar' ? 'المطلوب' : 'Due'}: <b className="text-scarlet-800">{money(payAllTarget)}</b>
+          </p>
+          <div className="rounded-xl border border-line p-3">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-extrabold text-ink">
+                {payAllRows.length > 1
+                  ? (locale === 'ar' ? 'تقسيم الدفع' : 'Payment split')
+                  : (locale === 'ar' ? 'تحديد طريقة الدفع' : 'Choose payment method')}
+              </p>
+              {payAllRows.length === 1 ? (
+                <Button type="button" size="sm" variant="outline" onClick={splitPayAll} disabled={payAllTarget <= 0}>
+                  <Plus className="h-3.5 w-3.5" />
+                  {locale === 'ar' ? 'تقسيم الدفع' : 'Split payment'}
+                </Button>
+              ) : (
+                <Button type="button" size="sm" variant="ghost" onClick={fillPayAll} disabled={payAllTarget <= 0}>
+                  {locale === 'ar' ? 'المبلغ كاملاً' : 'Fill full amount'}
+                </Button>
+              )}
+            </div>
+            <div className="space-y-2">
+              {payAllRows.map((row) => (
+                <div key={row.key} className="flex items-center gap-2">
+                  <Select
+                    value={row.payment_method_id}
+                    onChange={(event) => setPayAllRows((rows) => rows.map((item) => item.key === row.key ? { ...item, payment_method_id: event.target.value } : item))}
+                    className="h-9 flex-1 text-xs"
+                  >
+                    <option value="">{locale === 'ar' ? 'طريقة الدفع' : 'Payment method'}</option>
+                    {methods.map((method) => <option key={method.id} value={method.id}>{itemName(method, locale)}</option>)}
+                  </Select>
+                  {payAllRows.length > 1 ? (
+                    <Input
+                      type="number"
+                      min={0}
+                      value={row.amount}
+                      onChange={(event) => setPayAllRows((rows) => rows.map((item) => item.key === row.key ? { ...item, amount: event.target.value } : item))}
+                      placeholder="0"
+                      className="h-9 w-28 text-xs"
+                    />
+                  ) : (
+                    <span className="grid h-9 w-28 place-items-center rounded-lg bg-surface-muted px-2 text-xs font-extrabold tabular-nums text-ink">
+                      {money(payAllTarget)}
+                    </span>
+                  )}
+                  {payAllRows.length > 1 ? (
+                    <button
+                      type="button"
+                      onClick={() => setPayAllRows((rows) => rows.filter((item) => item.key !== row.key))}
+                      className="rounded-lg p-1.5 text-danger-600 hover:bg-danger-50"
+                      title={locale === 'ar' ? 'إزالة' : 'Remove'}
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+              {payAllRows.length > 1 ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setPayAllRows((rows) => [...rows, newPaymentRow(methods[0] ? String(methods[0].id) : '')])}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  {locale === 'ar' ? 'طريقة دفع أخرى' : 'Another method'}
+                </Button>
+              ) : (
+                <span className="text-[11px] text-ink-muted">
+                  {locale === 'ar' ? 'سيتم تحصيل المبلغ كاملاً بالطريقة المختارة.' : 'The full amount will be collected with the selected method.'}
+                </span>
+              )}
+              <span className="text-[11px] text-ink-muted">
+                {locale === 'ar' ? 'المجموع' : 'Entered'}:{' '}
+                <b className={Math.abs(payAllEntered - payAllTarget) > 0.01 ? 'text-danger-600' : 'text-success-700'}>
+                  {money(payAllEntered)}
+                </b>
+              </span>
+            </div>
+            <label className="mt-3 flex items-center gap-2 rounded-lg border border-line bg-surface p-2.5 text-xs font-semibold text-ink">
+              <input type="checkbox" checked={payAllPrint} onChange={(event) => setPayAllPrint(event.target.checked)} />
+              {locale === 'ar' ? 'طباعة الإيصالات بعد السداد' : 'Print receipts after payment'}
+            </label>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal
+        open={cashModalOpen}
+        onClose={() => setCashModalOpen(false)}
+        title={locale === 'ar' ? 'إيرادات الوردية' : 'Shift revenue'}
+        footer={<Button variant="outline" onClick={() => setCashModalOpen(false)}>{locale === 'ar' ? 'إغلاق' : 'Close'}</Button>}
+      >
+        <div className="space-y-3">
+          <div className="rounded-xl bg-success-50 p-4 text-center">
+            <p className="text-xs font-bold text-success-800">
+              {locale === 'ar' ? 'إجمالي إيرادات المستخدم في الوردية' : 'User revenue in this shift'}
+            </p>
+            <p className="mt-1 text-2xl font-extrabold tabular-nums text-success-800">{money(userCollected)}</p>
+            <p className="mt-1 text-[11px] text-success-700">
+              {currentUser?.name ?? '—'} · {userReceipts} {locale === 'ar' ? 'إيصال' : 'receipts'} · {shiftNumber}
+            </p>
+          </div>
+
+          <div className="overflow-hidden rounded-xl border border-line">
+            <div className="border-b border-line bg-surface-muted/40 px-3 py-2 text-xs font-extrabold text-ink">
+              {locale === 'ar' ? 'إيرادات طرق الدفع' : 'Revenue by payment method'}
+            </div>
+            {methodRevenue.length === 0 ? (
+              <p className="px-3 py-5 text-center text-xs text-ink-muted">
+                {locale === 'ar' ? 'لا توجد تحصيلات بعد.' : 'No collections yet.'}
+              </p>
+            ) : methodRevenue.map((row) => (
+              <div key={`${row.code}-${row.id ?? 'none'}`} className="flex items-center justify-between gap-3 border-b border-line px-3 py-2 text-xs last:border-0">
+                <span className="min-w-0 truncate font-semibold text-ink">
+                  {locale === 'ar' ? row.name_ar : row.name_en || row.name_ar}
+                  <span className="ms-2 text-[10px] font-normal text-ink-muted">{row.count}</span>
+                </span>
+                <b className="shrink-0 tabular-nums text-scarlet-800">{money(Number(row.amount))}</b>
+              </div>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 text-xs">
+            <div className="rounded-lg border border-line p-2.5">
+              <p className="text-ink-muted">{locale === 'ar' ? 'إجمالي التحصيل' : 'Total collected'}</p>
+              <b className="mt-0.5 block text-ink">{money(Number(shiftTotals?.collected ?? 0))}</b>
+            </div>
+            <div className="rounded-lg border border-line p-2.5">
+              <p className="text-ink-muted">{locale === 'ar' ? 'الرصيد المتوقع' : 'Expected cash'}</p>
+              <b className="mt-0.5 block text-ink">{money(Number(shiftTotals?.expected_cash ?? 0))}</b>
+            </div>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal
+        open={reportModalOpen}
+        onClose={() => setReportModalOpen(false)}
+        title={locale === 'ar' ? 'تقرير المستخدم في الوردية' : 'User shift report'}
+        footer={<Button variant="outline" onClick={() => setReportModalOpen(false)}>{locale === 'ar' ? 'إغلاق' : 'Close'}</Button>}
+      >
+        <div className="space-y-3">
+          <div className="rounded-xl border border-line bg-surface-muted/30 p-3 text-xs">
+            <p className="font-extrabold text-ink">{currentUser?.name ?? '—'} · @{currentUser?.username ?? '—'}</p>
+            <p className="mt-0.5 text-ink-muted">{shiftNumber} · {shift?.shift?.shift_date ?? '—'}</p>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
+            <div className="rounded-lg border border-line p-2.5">
+              <p className="text-ink-muted">{locale === 'ar' ? 'الإجمالي قبل الخصم' : 'Gross'}</p>
+              <b className="mt-0.5 block text-ink">{money(Number(shiftTotals?.gross ?? 0))}</b>
+            </div>
+            <div className="rounded-lg border border-line p-2.5">
+              <p className="text-ink-muted">{locale === 'ar' ? 'الخصم' : 'Discount'}</p>
+              <b className="mt-0.5 block text-danger-600">{money(Number(shiftTotals?.discount ?? 0))}</b>
+            </div>
+            <div className="rounded-lg border border-line p-2.5">
+              <p className="text-ink-muted">{locale === 'ar' ? 'تحصيل المستخدم' : 'User collection'}</p>
+              <b className="mt-0.5 block text-success-700">{money(userCollected)}</b>
+            </div>
+            <div className="rounded-lg border border-line p-2.5">
+              <p className="text-ink-muted">{locale === 'ar' ? 'صافي الدخل' : 'Net income'}</p>
+              <b className="mt-0.5 block text-scarlet-800">{money(netIncome)}</b>
+            </div>
+          </div>
+
+          <div className="overflow-hidden rounded-xl border border-line">
+            <div className="border-b border-line bg-surface-muted/40 px-3 py-2 text-xs font-extrabold text-ink">
+              {locale === 'ar' ? 'تفاصيل الإيرادات حسب طريقة الدفع' : 'Revenue details by payment method'}
+            </div>
+            {methodRevenue.length === 0 ? (
+              <p className="px-3 py-4 text-center text-xs text-ink-muted">{locale === 'ar' ? 'لا توجد بيانات.' : 'No data.'}</p>
+            ) : methodRevenue.map((row) => (
+              <div key={`${row.code}-${row.id ?? 'none'}`} className="flex items-center justify-between gap-3 border-b border-line px-3 py-2 text-xs last:border-0">
+                <span className="min-w-0 truncate font-semibold text-ink">
+                  {locale === 'ar' ? row.name_ar : row.name_en || row.name_ar}
+                  <span className="ms-2 text-[10px] font-normal text-ink-muted">{row.count}</span>
+                </span>
+                <b className="shrink-0 tabular-nums text-ink">{money(Number(row.amount))}</b>
+              </div>
+            ))}
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="overflow-hidden rounded-xl border border-line">
+              <div className="border-b border-line bg-surface-muted/40 px-3 py-2 text-xs font-extrabold text-ink">
+                {locale === 'ar' ? 'الإيرادات حسب القسم' : 'Revenue by department'}
+              </div>
+              {(shiftTotals?.by_department ?? []).length === 0 ? (
+                <p className="px-3 py-4 text-center text-xs text-ink-muted">{locale === 'ar' ? 'لا توجد بيانات.' : 'No data.'}</p>
+              ) : (shiftTotals?.by_department ?? []).map((row) => (
+                <div key={row.id ?? 'none'} className="flex items-center justify-between gap-3 border-b border-line px-3 py-2 text-xs last:border-0">
+                  <span className="min-w-0 truncate font-semibold text-ink">{locale === 'ar' ? row.name_ar : row.name_en || row.name_ar}</span>
+                  <b className="shrink-0 tabular-nums text-ink">{money(Number(row.amount))}</b>
+                </div>
+              ))}
+            </div>
+
+            <div className="overflow-hidden rounded-xl border border-line">
+              <div className="border-b border-line bg-surface-muted/40 px-3 py-2 text-xs font-extrabold text-ink">
+                {locale === 'ar' ? 'استحقاقات الأطباء والممرضين' : 'Doctor and nurse dues'}
+              </div>
+              <div className="space-y-2 px-3 py-2.5">
+                <p className="text-[11px] font-extrabold text-scarlet-800">{locale === 'ar' ? 'الأطباء' : 'Doctors'}</p>
+                {doctorReceivables.length === 0 ? (
+                  <p className="text-[11px] text-ink-muted">{locale === 'ar' ? 'لا توجد خدمات مسندة.' : 'No assigned services.'}</p>
+                ) : doctorReceivables.map((row) => (
+                  <div key={`doctor-${row.id}`} className="flex items-center justify-between gap-3 text-xs">
+                    <span className="min-w-0 truncate font-semibold text-ink">
+                      {row.name}
+                      <span className="ms-2 text-[10px] font-normal text-ink-muted">{row.count}</span>
+                    </span>
+                    <b className="shrink-0 tabular-nums text-ink">{money(Number(row.amount))}</b>
+                  </div>
+                ))}
+                <p className="pt-1 text-[11px] font-extrabold text-success-700">{locale === 'ar' ? 'الممرضون' : 'Nurses'}</p>
+                {nurseReceivables.length === 0 ? (
+                  <p className="text-[11px] text-ink-muted">{locale === 'ar' ? 'لا توجد خدمات مسندة.' : 'No assigned services.'}</p>
+                ) : nurseReceivables.map((row) => (
+                  <div key={`nurse-${row.id}`} className="flex items-center justify-between gap-3 text-xs">
+                    <span className="min-w-0 truncate font-semibold text-ink">
+                      {row.name}
+                      <span className="ms-2 text-[10px] font-normal text-ink-muted">{row.count}</span>
+                    </span>
+                    <b className="shrink-0 tabular-nums text-ink">{money(Number(row.amount))}</b>
+                  </div>
+                ))}
+              </div>
+              <div className="flex items-center justify-between gap-3 bg-surface-muted/30 px-3 py-2 text-xs">
+                <span className="font-extrabold text-ink">{locale === 'ar' ? 'إجمالي الاستحقاقات' : 'Total dues'}</span>
+                <b className="tabular-nums text-scarlet-800">{money(receivablesTotal)}</b>
+              </div>
+            </div>
+          </div>
+        </div>
       </Modal>
     </div>
   )

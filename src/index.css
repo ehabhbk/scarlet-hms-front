@@ -175,6 +175,19 @@
   }
 }
 
+html.hide-scrollbar,
+html.hide-scrollbar * {
+  scrollbar-width: none !important;
+  -ms-overflow-style: none !important;
+}
+
+html.hide-scrollbar::-webkit-scrollbar,
+html.hide-scrollbar *::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+
 @layer components {
   .card {
     @apply rounded-2xl border border-line bg-surface-raised shadow-soft;
