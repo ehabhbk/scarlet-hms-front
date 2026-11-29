@@ -166,6 +166,7 @@ export function ReceptionPage() {
   const [payAllPrint, setPayAllPrint] = useState(false)
   const [cashModalOpen, setCashModalOpen] = useState(false)
   const [reportModalOpen, setReportModalOpen] = useState(false)
+  const [clinicReportOpen, setClinicReportOpen] = useState(false)
 
   const settingValue = (key: string): unknown => {
     const setting = meta?.settings.find((item) => item.key === key)
@@ -348,6 +349,63 @@ export function ReceptionPage() {
       insurance: moneyNumber(selectedPatientVisits.reduce((sum, visit) => sum + Number(visit.insurance_company_amount ?? 0), 0)),
     }
   }, [selectedPatientVisits])
+
+  const clinicReport = useMemo(() => {
+    const visits = patientGroups.flatMap((group) => group.visits)
+    const patients = patientGroups.map((group) => ({
+      id: group.patient.id,
+      name: group.patient.name_ar || group.patient.name_en,
+      queue: group.visits[0].queue_label,
+      total: moneyNumber(group.visits.reduce((sum, visit) => sum + visitPatientAmount(visit), 0)),
+      paid: moneyNumber(group.visits.reduce((sum, visit) => sum + visitPaidAmount(visit), 0)),
+    }))
+    const itemCounts: Record<'service' | 'lab' | 'radiology', number> = { service: 0, lab: 0, radiology: 0 }
+    const dues = new Map<string, { id: number; name: string; role: 'doctor' | 'nurse'; amount: number }>()
+    let gross = 0
+    let discount = 0
+    let paid = 0
+
+    const addDue = (id: number, role: 'doctor' | 'nurse', amount: number) => {
+      const key = `${role}-${id}`
+      const current = dues.get(key) ?? { id, name: staff.find((member) => member.id === id)?.name ?? `#${id}`, role, amount: 0 }
+      current.amount = moneyNumber(current.amount + amount)
+      dues.set(key, current)
+    }
+
+    for (const visit of visits) {
+      paid = moneyNumber(paid + visitPaidAmount(visit))
+      for (const item of visit.items ?? []) {
+        const kind = item.type === 'lab' ? 'lab' : item.type === 'radiology' ? 'radiology' : 'service'
+        itemCounts[kind] += 1
+        gross = moneyNumber(gross + Number(item.price || 0))
+        discount = moneyNumber(discount + Number(item.discount_amount || 0))
+        const net = Number(item.net_price || 0)
+        if (net <= 0) continue
+        if (item.doctor_id) addDue(item.doctor_id, 'doctor', net)
+        const nurseIds = item.nurse_ids?.length
+          ? item.nurse_ids
+          : item.nurse_id ? [item.nurse_id] : []
+        if (nurseIds.length > 0) {
+          const share = moneyNumber(net / nurseIds.length)
+          for (const nurseId of nurseIds) addDue(nurseId, 'nurse', share)
+        }
+      }
+    }
+
+    const dueList = [...dues.values()]
+    return {
+      patients,
+      patientCount: patients.length,
+      itemCounts,
+      itemCount: itemCounts.service + itemCounts.lab + itemCounts.radiology,
+      gross,
+      discount,
+      net: moneyNumber(gross - discount),
+      paid,
+      dues: dueList,
+      duesTotal: moneyNumber(dueList.reduce((sum, entry) => sum + entry.amount, 0)),
+    }
+  }, [patientGroups, staff])
 
   const payAllVisits = selectedPatientVisits.filter((visit) =>
     moneyNumber(visitPatientAmount(visit) - visitPaidAmount(visit)) > 0.01)
@@ -1028,45 +1086,52 @@ export function ReceptionPage() {
     )
   }
 
+  const dashboardActions = [
+    {
+      key: 'revenue',
+      label: locale === 'ar' ? 'الإيرادات' : 'Revenue',
+      hint: money(userCollected),
+      icon: Banknote,
+      iconClass: 'bg-success-50 text-success-700',
+      onClick: () => setCashModalOpen(true),
+    },
+    {
+      key: 'report',
+      label: locale === 'ar' ? 'التقرير' : 'Report',
+      hint: money(netIncome),
+      icon: FileBarChart,
+      iconClass: 'bg-scarlet-50 text-scarlet-700',
+      onClick: () => setReportModalOpen(true),
+    },
+  ]
+
   const revenueCard = (
-    <Card className="shrink-0 overflow-hidden rounded-2xl">
-      <div className="grid gap-0 sm:grid-cols-2">
-        <button
-          type="button"
-          onClick={() => setCashModalOpen(true)}
-          className="flex items-center gap-3 border-b border-line p-3 text-right transition hover:bg-surface-muted/40 sm:border-e sm:border-b-0"
-        >
-          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-success-50 text-success-700">
-            <Banknote className="h-5 w-5" />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-sm font-extrabold text-ink">
-              {locale === 'ar' ? 'إيرادات الوردية' : 'Shift revenue'}
+    <Card className="flex h-[calc(100vh-310px)] min-h-[460px] flex-col overflow-hidden rounded-2xl">
+      <div className="shrink-0 border-b border-line bg-surface-muted/30 px-3 py-2.5">
+        <h2 className="text-sm font-extrabold text-ink">
+          {locale === 'ar' ? 'لوحة الوردية' : 'Shift dashboard'}
+        </h2>
+        <p className="mt-0.5 text-[11px] text-ink-muted">
+          {locale === 'ar' ? 'اختصارات سريعة' : 'Quick shortcuts'}
+        </p>
+      </div>
+      <div className="flex-1 space-y-2 overflow-y-auto p-3">
+        {dashboardActions.map(({ key, label, hint, icon: Icon, iconClass, onClick }) => (
+          <button
+            key={key}
+            type="button"
+            onClick={onClick}
+            className="flex w-full items-center gap-3 rounded-xl border border-line bg-surface p-3 text-right transition hover:border-scarlet-200 hover:bg-surface-muted/50"
+          >
+            <span className={`grid h-11 w-11 shrink-0 place-items-center rounded-xl ${iconClass}`}>
+              <Icon className="h-5 w-5" />
             </span>
-            <span className="mt-0.5 block truncate text-[11px] text-ink-muted">
-              {locale === 'ar' ? 'المستخدم · طرق الدفع' : 'User · payment methods'}
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-sm font-extrabold text-ink">{label}</span>
+              <span className="mt-0.5 block truncate text-xs font-bold tabular-nums text-ink-muted">{hint}</span>
             </span>
-          </span>
-          <Badge tone="success">{money(userCollected)}</Badge>
-        </button>
-        <button
-          type="button"
-          onClick={() => setReportModalOpen(true)}
-          className="flex items-center gap-3 p-3 text-right transition hover:bg-surface-muted/40"
-        >
-          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-scarlet-50 text-scarlet-700">
-            <FileBarChart className="h-5 w-5" />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-sm font-extrabold text-ink">
-              {locale === 'ar' ? 'تقرير المستخدم' : 'User report'}
-            </span>
-            <span className="mt-0.5 block truncate text-[11px] text-ink-muted">
-              {locale === 'ar' ? 'الإيراد · الاستحقاقات · الصافي' : 'Revenue · dues · net'}
-            </span>
-          </span>
-          <Badge tone="info">{money(netIncome)}</Badge>
-        </button>
+          </button>
+        ))}
       </div>
     </Card>
   )
@@ -1219,9 +1284,8 @@ export function ReceptionPage() {
           </Card>
         </div>
       ) : (
-        <div className="mx-auto grid w-full max-w-[1400px] items-stretch gap-4 xl:grid-cols-[minmax(320px,34%)_minmax(0,1fr)]">
-          <div className="flex h-[calc(100vh-310px)] min-h-[460px] flex-col gap-4">
-            <Card className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl">
+        <div className="mx-auto grid w-full max-w-[1400px] items-stretch gap-4 xl:grid-cols-[minmax(280px,28%)_minmax(0,1fr)_minmax(220px,20%)]">
+          <Card className="flex h-[calc(100vh-310px)] min-h-[460px] flex-col overflow-hidden rounded-2xl">
             <div className="flex shrink-0 items-center justify-between gap-3 border-b border-line bg-surface-muted/40 px-4 py-3">
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
@@ -1232,63 +1296,31 @@ export function ReceptionPage() {
                   {selectedDepartment.code} · {patientGroups.length} {locale === 'ar' ? 'مريض' : 'patients'}
                 </p>
               </div>
-              <Badge tone={selectedDepartment.is_open ? 'success' : 'neutral'} dot>
-                {selectedDepartment.is_open ? (locale === 'ar' ? 'مفتوح' : 'Open') : (locale === 'ar' ? 'مغلق' : 'Closed')}
-              </Badge>
+              <div className="flex items-center gap-2">
+                <Button
+                  size="icon"
+                  variant="secondary"
+                  onClick={() => setPatientFormOpen(true)}
+                  disabled={! shiftOpen || ! selectedDepartment.is_open}
+                  title={locale === 'ar' ? 'تسجيل مريض جديد' : 'Register new patient'}
+                >
+                  <UserPlus className="h-4 w-4" />
+                </Button>
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  onClick={() => setClinicReportOpen(true)}
+                  title={locale === 'ar' ? 'تقرير العيادة' : 'Clinic report'}
+                >
+                  <FileBarChart className="h-4 w-4" />
+                </Button>
+                <Badge tone={selectedDepartment.is_open ? 'success' : 'neutral'} dot>
+                  {selectedDepartment.is_open ? (locale === 'ar' ? 'مفتوح' : 'Open') : (locale === 'ar' ? 'مغلق' : 'Closed')}
+                </Badge>
+              </div>
             </div>
 
-            <div className="flex-1 space-y-3 overflow-y-auto p-3">
-              <Button
-                className="w-full"
-                size="sm"
-                onClick={() => setPatientFormOpen((open) => ! open)}
-                disabled={! shiftOpen || ! selectedDepartment.is_open}
-              >
-                <UserPlus className="h-3.5 w-3.5" />
-                {locale === 'ar' ? 'تسجيل مريض جديد' : 'Register new patient'}
-              </Button>
-
-              {patientFormOpen ? (
-                <form onSubmit={handleRegister} className="mt-3 grid gap-2.5 rounded-xl border border-line bg-surface-muted/30 p-2.5">
-                  <Field label={locale === 'ar' ? 'اسم المريض' : 'Patient name'} required>
-                    <Input value={patientForm.name} onChange={(event) => setPatientForm({ ...patientForm, name: event.target.value })} required />
-                  </Field>
-                  <Field label={locale === 'ar' ? 'رقم الهاتف' : 'Phone'} required>
-                    <Input value={patientForm.phone} onChange={(event) => setPatientForm({ ...patientForm, phone: event.target.value })} required />
-                  </Field>
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <Field label={locale === 'ar' ? 'النوع' : 'Gender'} required>
-                      <Select value={patientForm.gender} onChange={(event) => setPatientForm({ ...patientForm, gender: event.target.value })} required>
-                        <option value="male">{locale === 'ar' ? 'ذكر' : 'Male'}</option>
-                        <option value="female">{locale === 'ar' ? 'أنثى' : 'Female'}</option>
-                        <option value="other">{locale === 'ar' ? 'أخرى' : 'Other'}</option>
-                      </Select>
-                    </Field>
-                    <Field label={locale === 'ar' ? 'العمر' : 'Age'} required>
-                      <Input type="number" min={0} max={120} value={patientForm.age} onChange={(event) => setPatientForm({ ...patientForm, age: event.target.value })} required />
-                    </Field>
-                  </div>
-                  <Field label={locale === 'ar' ? 'العنوان' : 'Address'} required>
-                    <Input value={patientForm.address} onChange={(event) => setPatientForm({ ...patientForm, address: event.target.value })} required />
-                  </Field>
-                  <Field label={locale === 'ar' ? 'شركة التأمين (اختياري)' : 'Insurance company (optional)'}>
-                    <Select value={patientForm.insurance_provider_id} onChange={(event) => setPatientForm({ ...patientForm, insurance_provider_id: event.target.value })}>
-                      <option value="">{locale === 'ar' ? 'بدون تأمين' : 'No insurance'}</option>
-                      {providers.map((provider) => <option key={provider.id} value={provider.id}>{provider.name}</option>)}
-                    </Select>
-                  </Field>
-                  <div className="flex gap-2">
-                    <Button type="submit" loading={registerMutation.isPending} className="flex-1" size="sm">
-                      <Check className="h-3.5 w-3.5" />
-                      {locale === 'ar' ? 'حفظ' : 'Save'}
-                    </Button>
-                    <Button type="button" variant="outline" size="sm" onClick={() => setPatientFormOpen(false)}>
-                      {locale === 'ar' ? 'إلغاء' : 'Cancel'}
-                    </Button>
-                  </div>
-                </form>
-              ) : null}
-
+            <div className="flex-1 overflow-y-auto p-3">
               {shiftVisitsQuery.isLoading ? (
                 <TableSkeleton rows={4} />
               ) : patientGroups.length === 0 ? (
@@ -1330,8 +1362,6 @@ export function ReceptionPage() {
               )}
             </div>
           </Card>
-          {revenueCard}
-          </div>
 
           {selectedGroup && selectedPatientVisits[0] ? (
             <Card className="flex h-[calc(100vh-310px)] min-h-[460px] w-full flex-col overflow-hidden rounded-2xl">
@@ -1362,18 +1392,18 @@ export function ReceptionPage() {
 
               <div className="shrink-0 border-t border-line bg-surface-muted/30 px-4 py-3">
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs font-bold text-ink">
+                  <div className="flex flex-wrap items-baseline gap-x-6 gap-y-2 text-sm font-extrabold text-ink sm:text-base">
                     <span>
                       {locale === 'ar' ? 'الإجمالي' : 'Total'}:{' '}
-                      <b className="text-scarlet-800">{money(patientTotals.total)}</b>
+                      <b className="text-lg text-scarlet-800 sm:text-xl">{money(patientTotals.total)}</b>
                     </span>
                     <span>
                       {locale === 'ar' ? 'المدفوع' : 'Paid'}:{' '}
-                      <b className="text-success-700">{money(patientTotals.paid)}</b>
+                      <b className="text-lg text-success-700 sm:text-xl">{money(patientTotals.paid)}</b>
                     </span>
                     <span>
                       {locale === 'ar' ? 'المتبقي' : 'Remaining'}:{' '}
-                      <b className="text-danger-600">{money(patientTotals.remaining)}</b>
+                      <b className="text-lg text-danger-600 sm:text-xl">{money(patientTotals.remaining)}</b>
                     </span>
                   </div>
                   <Button
@@ -1407,8 +1437,145 @@ export function ReceptionPage() {
                 : 'Choose a patient from the list to show services, lab tests and radiology.'}
             </Card>
           )}
+          {revenueCard}
         </div>
       )}
+
+      <Modal
+        open={patientFormOpen}
+        onClose={() => setPatientFormOpen(false)}
+        title={locale === 'ar' ? 'تسجيل مريض جديد' : 'Register new patient'}
+        description={selectedDepartment?.name}
+        size="lg"
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setPatientFormOpen(false)}>
+              {locale === 'ar' ? 'إلغاء' : 'Cancel'}
+            </Button>
+            <Button type="submit" form="register-patient-form" loading={registerMutation.isPending}>
+              <Check className="h-4 w-4" />
+              {locale === 'ar' ? 'حفظ المريض' : 'Save patient'}
+            </Button>
+          </>
+        }
+      >
+        <form id="register-patient-form" onSubmit={handleRegister} className="grid gap-3 sm:grid-cols-2">
+          <Field label={locale === 'ar' ? 'اسم المريض' : 'Patient name'} required>
+            <Input value={patientForm.name} onChange={(event) => setPatientForm({ ...patientForm, name: event.target.value })} required />
+          </Field>
+          <Field label={locale === 'ar' ? 'رقم الهاتف' : 'Phone'} required>
+            <Input value={patientForm.phone} onChange={(event) => setPatientForm({ ...patientForm, phone: event.target.value })} required />
+          </Field>
+          <Field label={locale === 'ar' ? 'النوع' : 'Gender'} required>
+            <Select value={patientForm.gender} onChange={(event) => setPatientForm({ ...patientForm, gender: event.target.value })} required>
+              <option value="male">{locale === 'ar' ? 'ذكر' : 'Male'}</option>
+              <option value="female">{locale === 'ar' ? 'أنثى' : 'Female'}</option>
+              <option value="other">{locale === 'ar' ? 'أخرى' : 'Other'}</option>
+            </Select>
+          </Field>
+          <Field label={locale === 'ar' ? 'العمر' : 'Age'} required>
+            <Input type="number" min={0} max={120} value={patientForm.age} onChange={(event) => setPatientForm({ ...patientForm, age: event.target.value })} required />
+          </Field>
+          <Field label={locale === 'ar' ? 'العنوان' : 'Address'} required>
+            <Input value={patientForm.address} onChange={(event) => setPatientForm({ ...patientForm, address: event.target.value })} required />
+          </Field>
+          <Field label={locale === 'ar' ? 'شركة التأمين (اختياري)' : 'Insurance company (optional)'}>
+            <Select value={patientForm.insurance_provider_id} onChange={(event) => setPatientForm({ ...patientForm, insurance_provider_id: event.target.value })}>
+              <option value="">{locale === 'ar' ? 'بدون تأمين' : 'No insurance'}</option>
+              {providers.map((provider) => <option key={provider.id} value={provider.id}>{provider.name}</option>)}
+            </Select>
+          </Field>
+        </form>
+      </Modal>
+
+      <Modal
+        open={clinicReportOpen}
+        onClose={() => setClinicReportOpen(false)}
+        title={locale === 'ar' ? 'تقرير العيادة' : 'Clinic report'}
+        description={selectedDepartment?.name}
+        size="xl"
+        footer={<Button variant="outline" onClick={() => setClinicReportOpen(false)}>{locale === 'ar' ? 'إغلاق' : 'Close'}</Button>}
+      >
+        <div className="space-y-3">
+          <div className="rounded-xl border border-line bg-surface-muted/30 p-3 text-xs">
+            <p className="font-extrabold text-ink">{selectedDepartment?.name ?? '—'}</p>
+            <p className="mt-0.5 text-ink-muted">{shiftNumber} · {shift?.shift?.shift_date ?? '—'}</p>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
+            <div className="rounded-lg border border-line p-2.5">
+              <p className="text-ink-muted">{locale === 'ar' ? 'عدد المرضى' : 'Patients'}</p>
+              <b className="mt-0.5 block text-lg text-ink">{clinicReport.patientCount}</b>
+            </div>
+            <div className="rounded-lg border border-line p-2.5">
+              <p className="text-ink-muted">{locale === 'ar' ? 'الخدمات والفحوصات' : 'Items'}</p>
+              <b className="mt-0.5 block text-lg text-ink">{clinicReport.itemCount}</b>
+              <p className="mt-0.5 text-[10px] text-ink-muted">
+                {clinicReport.itemCounts.service} / {clinicReport.itemCounts.lab} / {clinicReport.itemCounts.radiology}
+              </p>
+            </div>
+            <div className="rounded-lg border border-line p-2.5">
+              <p className="text-ink-muted">{locale === 'ar' ? 'المدفوع' : 'Paid'}</p>
+              <b className="mt-0.5 block text-lg text-success-700">{money(clinicReport.paid)}</b>
+            </div>
+            <div className="rounded-lg border border-line p-2.5">
+              <p className="text-ink-muted">{locale === 'ar' ? 'صافي دخل القسم' : 'Clinic net income'}</p>
+              <b className="mt-0.5 block text-lg text-scarlet-800">{money(clinicReport.net)}</b>
+            </div>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="overflow-hidden rounded-xl border border-line">
+              <div className="border-b border-line bg-surface-muted/40 px-3 py-2 text-xs font-extrabold text-ink">
+                {locale === 'ar' ? 'المرضى' : 'Patients'}
+              </div>
+              {clinicReport.patients.length === 0 ? (
+                <p className="px-3 py-4 text-center text-xs text-ink-muted">{locale === 'ar' ? 'لا يوجد مرضى.' : 'No patients.'}</p>
+              ) : clinicReport.patients.map((patient) => (
+                <div key={patient.id} className="flex items-center justify-between gap-3 border-b border-line px-3 py-2 text-xs last:border-0">
+                  <span className="min-w-0 truncate font-semibold text-ink">
+                    {patient.name}
+                    <span className="ms-2 text-[10px] font-normal text-ink-muted">{patient.queue}</span>
+                  </span>
+                  <span className="shrink-0 tabular-nums text-ink-muted">
+                    {money(patient.paid)} / {money(patient.total)}
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            <div className="overflow-hidden rounded-xl border border-line">
+              <div className="border-b border-line bg-surface-muted/40 px-3 py-2 text-xs font-extrabold text-ink">
+                {locale === 'ar' ? 'استحقاقات أطباء وممرضين القسم' : 'Clinic doctor and nurse dues'}
+              </div>
+              <div className="space-y-1.5 px-3 py-2.5">
+                <p className="text-[11px] font-extrabold text-scarlet-800">{locale === 'ar' ? 'الأطباء' : 'Doctors'}</p>
+                {clinicReport.dues.filter((entry) => entry.role === 'doctor').length === 0 ? (
+                  <p className="text-[11px] text-ink-muted">{locale === 'ar' ? 'لا توجد خدمات مسندة.' : 'No assigned services.'}</p>
+                ) : clinicReport.dues.filter((entry) => entry.role === 'doctor').map((entry) => (
+                  <div key={`doctor-${entry.id}`} className="flex items-center justify-between gap-3 text-xs">
+                    <span className="truncate font-semibold text-ink">{entry.name}</span>
+                    <b className="tabular-nums text-ink">{money(entry.amount)}</b>
+                  </div>
+                ))}
+                <p className="pt-1 text-[11px] font-extrabold text-success-700">{locale === 'ar' ? 'الممرضون' : 'Nurses'}</p>
+                {clinicReport.dues.filter((entry) => entry.role === 'nurse').length === 0 ? (
+                  <p className="text-[11px] text-ink-muted">{locale === 'ar' ? 'لا توجد خدمات مسندة.' : 'No assigned services.'}</p>
+                ) : clinicReport.dues.filter((entry) => entry.role === 'nurse').map((entry) => (
+                  <div key={`nurse-${entry.id}`} className="flex items-center justify-between gap-3 text-xs">
+                    <span className="truncate font-semibold text-ink">{entry.name}</span>
+                    <b className="tabular-nums text-ink">{money(entry.amount)}</b>
+                  </div>
+                ))}
+              </div>
+              <div className="flex items-center justify-between gap-3 bg-surface-muted/30 px-3 py-2 text-xs">
+                <span className="font-extrabold text-ink">{locale === 'ar' ? 'إجمالي الاستحقاقات' : 'Total dues'}</span>
+                <b className="tabular-nums text-scarlet-800">{money(clinicReport.duesTotal)}</b>
+              </div>
+            </div>
+          </div>
+        </div>
+      </Modal>
 
       <Modal
         open={shiftModalOpen}
