@@ -415,6 +415,7 @@ export interface PublicMeta {
     legal_name: string
     tagline_ar: string
     tagline_en: string
+    logo_url?: string | null
     palette: Record<string, string>
   }
   branches: Branch[]
@@ -700,6 +701,7 @@ export interface LabWorklistOrder {
   id: number
   order_number: string
   registration_number?: number | string | null
+  visit_number?: number | null
   status: string
   ordered_at?: string | null
   notes?: string | null

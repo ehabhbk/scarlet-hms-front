@@ -34,7 +34,7 @@ import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Field'
 import { Modal } from '@/components/ui/Modal'
 import { api, parseApiError } from '@/lib/api'
-import { usePermission } from '@/hooks/useMeta'
+import { useMeta, usePermission } from '@/hooks/useMeta'
 import { useLocale } from '@/hooks/useLocale'
 import { formatDateTime, patientDisplayName } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -294,6 +294,7 @@ function devicesForOrder(order: LabWorklistOrder): LabDevice[] {
 export function ResultEntryWorkspace() {
   const locale = useLocale()
   const queryClient = useQueryClient()
+  const meta = useMeta()
   const canApprove = usePermission('laboratory.approve')
 
   const [selectedOrderId, setSelectedOrderId] = useState<number | null>(null)
@@ -582,13 +583,15 @@ export function ResultEntryWorkspace() {
     }
   }
 
-  async function persistResult() {
-    if (!selectedItem) return
+  async function persistResult(target: LabOrderItem | null = selectedItem) {
+    if (!target) return
+    const targetDraft = drafts[target.id] ?? draftFromItem(target)
+    const targetParameters = target.test?.parameters ?? []
 
-    if (parameters.length) {
-      await api.post(`/lab-order-items/${selectedItem.id}/values`, {
-        values: parameters.map((parameter) => {
-          const value = draft.values[parameter.id] ?? ''
+    if (targetParameters.length) {
+      await api.post(`/lab-order-items/${target.id}/values`, {
+        values: targetParameters.map((parameter) => {
+          const value = targetDraft.values[parameter.id] ?? ''
           return {
             parameter_id: parameter.id,
             value,
@@ -597,17 +600,17 @@ export function ResultEntryWorkspace() {
         }),
       })
     } else {
-      await api.post(`/lab-order-items/${selectedItem.id}/result`, {
-        result_value: draft.resultValue,
-        flag: evaluateFlag(draft.resultValue, selectedItem.test?.reference_range).code || null,
-        notes: draft.notes || null,
+      await api.post(`/lab-order-items/${target.id}/result`, {
+        result_value: targetDraft.resultValue,
+        flag: evaluateFlag(targetDraft.resultValue, target.test?.reference_range).code || null,
+        notes: targetDraft.notes || null,
       })
     }
   }
 
   const approveMutation = useMutation({
     mutationFn: async (item: LabOrderItem) => {
-      await persistResult()
+      await persistResult(item)
       await api.post(`/lab-order-items/${item.id}/approve`)
     },
     onSuccess: () => {
@@ -662,6 +665,36 @@ export function ResultEntryWorkspace() {
     const order = selectedOrder
     const printableItems = onlyItem ? [onlyItem] : order.items
 
+    const settings = meta.data?.settings ?? []
+    const settingValue = (key: string): string => {
+      const value = settings.find((setting) => setting.key === key)?.value
+      return typeof value === 'string' ? value.trim() : ''
+    }
+
+    const logoUrl = settingValue('hospital_logo_url')
+    const headerUrl = settingValue('lab_report_header_image_url')
+    const footerUrl = settingValue('lab_report_footer_image_url')
+    const watermarkUrl = settingValue('lab_report_watermark_image_url')
+    const hospitalName = settingValue('hospital_name_en') || 'Scarlet General Hospital'
+    const hospitalAddress = settingValue('hospital_address_en') || ''
+    const hospitalPhone = settingValue('hospital_phone') || ''
+    const printedAt = new Date().toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })
+    const patientName = order.patient?.full_name_ar || order.patient?.display_name || '—'
+    const genderArabic = order.patient?.gender === 'female' ? 'أنثى' : order.patient?.gender === 'male' ? 'ذكر' : '—'
+    const ageArabic = order.patient?.age != null ? `${order.patient.age} سنة` : '—'
+    const addressArabic = order.patient?.address || '—'
+    const doctorArabic = order.doctor?.name || '—'
+    const visitNumber = order.visit_number ?? '—'
+    const summaryRows = printableItems
+      .map((item) => {
+        const summary = itemSummaryEn(item, drafts)
+        return `<div class="summary-item">
+          <span class="code" dir="ltr">${escapeHtml(item.test?.code ?? '—')}</span>
+          <span class="flag ${summary.tone}">${escapeHtml(summary.label)}</span>
+        </div>`
+      })
+      .join('')
+
     const sections = printableItems
       .map((item, itemIndex) => {
         const parameters = item.test?.parameters ?? []
@@ -671,64 +704,201 @@ export function ResultEntryWorkspace() {
           ? parameters
               .map((parameter, index) => {
                 const value = storedValues.find((entry) => entry.lab_test_parameter_id === parameter.id)
+                const flag = englishFlag(evaluateFlag(value?.value, parameter.reference_range))
                 return `<tr>
-                  <td>${index + 1}</td>
+                  <td class="num">${index + 1}</td>
                   <td dir="ltr">${escapeHtml(parameter.code ?? '—')}</td>
-                  <td>${escapeHtml(value?.value ?? '—')}</td>
-                  <td>${escapeHtml(parameter.unit ?? '—')}</td>
-                  <td>${escapeHtml(parameter.reference_range ?? '—')}</td>
-                  <td>${escapeHtml(evaluateFlag(value?.value, parameter.reference_range).label)}</td>
+                  <td class="value" dir="ltr"><strong>${escapeHtml(value?.value ?? '—')}</strong></td>
+                  <td dir="ltr">${escapeHtml(parameter.unit ?? '—')}</td>
+                  <td dir="ltr">${escapeHtml(parameter.reference_range ?? '—')}</td>
+                  <td><span class="flag ${flag.tone}">${escapeHtml(flag.label)}</span></td>
                 </tr>`
               })
               .join('')
-          : `<tr><td>1</td><td>النتيجة</td><td>${escapeHtml(item.result_value ?? '—')}</td><td>${escapeHtml(item.result_unit ?? '—')}</td><td>${escapeHtml(item.test?.reference_range ?? '—')}</td><td>${escapeHtml(evaluateFlag(item.result_value, item.test?.reference_range).label)}</td></tr>`
+          : (() => {
+              const flag = englishFlag(evaluateFlag(item.result_value, item.test?.reference_range))
+              return `<tr>
+                <td class="num">1</td>
+                <td dir="ltr">${escapeHtml(item.test?.code ?? '—')}</td>
+                <td class="value" dir="ltr"><strong>${escapeHtml(item.result_value ?? '—')}</strong></td>
+                <td dir="ltr">${escapeHtml(item.result_unit ?? item.test?.unit ?? '—')}</td>
+                <td dir="ltr">${escapeHtml(item.test?.reference_range ?? '—')}</td>
+                <td><span class="flag ${flag.tone}">${escapeHtml(flag.label)}</span></td>
+              </tr>`
+            })()
+
+        const itemFlags = parameters.length
+          ? parameters.map((parameter) =>
+              evaluateFlag(
+                storedValues.find((entry) => entry.lab_test_parameter_id === parameter.id)?.value,
+                parameter.reference_range,
+              ),
+            )
+          : [evaluateFlag(item.result_value, item.test?.reference_range)]
+        const donut = donutInfo(itemFlags)
 
         return `<section class="report-block">
-  <h2>${itemIndex + 1}. <span dir="ltr">${escapeHtml(item.test?.code ?? '—')}</span></h2>
-  <div class="meta">المُدخل: ${escapeHtml(item.entered_by_user?.name ?? '—')} &nbsp;|&nbsp; المُعتمد: ${escapeHtml(item.approved_by_user?.name ?? '—')}</div>
-  <table><thead><tr><th>#</th><th>البراميتر</th><th>القيمة</th><th>الوحدة</th><th>المدى الطبيعي</th><th>العلامة</th></tr></thead><tbody>${rows}</tbody></table>
+  <div class="section-head">
+    <span class="section-index">${itemIndex + 1}</span>
+    <div>
+      <h2 dir="ltr">${escapeHtml(item.test?.code ?? '—')} — ${escapeHtml(item.test?.name_en ?? item.test?.name_ar ?? '—')}</h2>
+      <p>Entered by ${escapeHtml(item.entered_by_user?.name ?? '—')} &nbsp;•&nbsp; Approved by ${escapeHtml(item.approved_by_user?.name ?? '—')}</p>
+    </div>
+  </div>
+  <div class="report-body">
+    <table>
+      <thead><tr><th>#</th><th>Code</th><th>Result</th><th>Unit</th><th>Reference range</th><th>Status</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>
+    <aside class="stat-panel">
+      <div class="donut" style="${donut.style}"><span>${donut.label}</span></div>
+      <div class="stat-caption">${donut.caption}</div>
+      <div class="stat-count ${donut.abnormal ? '' : 'normal'}">${donut.abnormal ? `${donut.abnormal} of ${donut.total}` : `${donut.normal} of ${donut.total}`}</div>
+      <div class="stat-legend"><span><i class="legend-dot abnormal"></i>High/Low</span><span><i class="legend-dot normal"></i>Normal</span></div>
+    </aside>
+  </div>
 </section>`
       })
       .join('')
 
     const html = `<!doctype html>
-<html lang="ar" dir="rtl">
+<html lang="en" dir="ltr">
 <head>
 <meta charset="utf-8" />
-<title>${onlyItem ? 'نتيجة مختبر' : 'نتيجة مختبر شاملة'} — عينة ${escapeHtml(sampleReference(order))}</title>
+<title>${onlyItem ? 'Laboratory result' : 'Laboratory report'} — Sample ${escapeHtml(sampleReference(order))}</title>
 <style>
-  body { font-family: Tahoma, Arial, sans-serif; color: #1a1a1a; margin: 28px; }
-  header { display: flex; justify-content: space-between; border-bottom: 3px solid #7a1028; padding-bottom: 12px; margin-bottom: 18px; }
-  h1 { font-size: 22px; margin: 0; color: #7a1028; }
-  h2 { font-size: 16px; margin: 0 0 6px; color: #7a1028; }
-  small { font-size: 11px; color: #666; font-weight: normal; }
-  .meta { font-size: 12px; line-height: 1.8; }
-  .patient { background: #f8f4f5; border: 1px solid #e3d5d9; padding: 10px 14px; border-radius: 6px; margin-bottom: 18px; }
-  .report-block { margin-bottom: 20px; break-inside: avoid; }
-  table { width: 100%; border-collapse: collapse; font-size: 12px; }
-  th, td { border: 1px solid #bbb; padding: 7px; text-align: right; }
-  th { background: #f3e9ec; }
-  footer { margin-top: 26px; border-top: 1px solid #ddd; padding-top: 10px; font-size: 11px; display: flex; justify-content: space-between; }
-  @page { margin: 18mm; }
+  :root { --scarlet: #8b1e3f; --ink: #1f2937; --muted: #6b7280; --line: #e5e7eb; --soft: #fdf4f6; }
+  * { box-sizing: border-box; }
+  body { font-family: Arial, "Helvetica Neue", sans-serif; color: var(--ink); margin: 0; background: #eef1f5; }
+  .toolbar { position: sticky; top: 0; z-index: 20; display: flex; justify-content: flex-end; gap: 8px; padding: 10px 18px; background: #fff; border-bottom: 1px solid var(--line); }
+  .toolbar button { border: 0; border-radius: 8px; background: var(--scarlet); color: #fff; padding: 9px 18px; font-weight: 700; cursor: pointer; font-size: 13px; }
+  .toolbar button:hover { background: #6f1732; }
+  .page { position: relative; width: 210mm; min-height: 297mm; margin: 18px auto; padding: 16mm 14mm; background: #fff; box-shadow: 0 8px 30px rgba(15, 23, 42, .12); overflow: hidden; }
+  .watermark { position: absolute; inset: 0; display: grid; place-items: center; opacity: .10; pointer-events: none; z-index: 0; transform: rotate(-24deg); }
+  .watermark img { width: 75%; max-width: 520px; }
+  .watermark span { font-size: 72px; font-weight: 900; letter-spacing: 10px; color: var(--scarlet); }
+  .content { position: relative; z-index: 1; }
+  .brand-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; border-bottom: 3px solid var(--scarlet); padding-bottom: 12px; }
+  .brand-left { display: flex; align-items: center; gap: 12px; }
+  .logo { width: 56px; height: 56px; object-fit: contain; }
+  .logo-fallback { width: 56px; height: 56px; border-radius: 14px; background: var(--scarlet); color: #fff; display: grid; place-items: center; font-weight: 900; font-size: 22px; }
+  h1 { font-size: 20px; margin: 0; color: var(--scarlet); letter-spacing: .3px; }
+  .tagline { font-size: 11px; color: var(--muted); margin-top: 3px; }
+  .sample-box { text-align: right; font-size: 11px; line-height: 1.7; min-width: 170px; }
+  .sample-box strong { font-size: 15px; color: var(--scarlet); }
+  .banner { width: 100%; max-height: 90px; object-fit: contain; margin: 10px 0 4px; }
+  .patient-card { margin-top: 14px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; background: var(--soft); border: 1px solid #f0dde3; border-radius: 10px; padding: 10px; direction: rtl; }
+  .patient-card .span-2 { grid-column: span 2; }
+  .patient-item { display: flex; align-items: center; gap: 9px; min-width: 0; padding: 8px 10px; background: #fff; border: 1px solid #f0dde3; border-radius: 9px; }
+  .p-icon { width: 22px; height: 22px; padding: 4px; color: var(--scarlet); background: var(--soft); border-radius: 7px; flex: none; }
+  .p-icon-doctor { width: 30px; height: 30px; padding: 6px; color: #fff; background: var(--scarlet); border-radius: 9px; }
+  .patient-meta { min-width: 0; }
+  .label { font-size: 9px; color: var(--muted); font-weight: 700; }
+  .value-text { font-size: 12px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .donut { position: relative; width: 76px; height: 76px; border-radius: 50%; display: grid; place-items: center; flex: none; margin: 0 auto; }
+  .donut::after { content: ""; position: absolute; inset: 9px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1px var(--line); }
+  .donut span { position: relative; z-index: 1; font-size: 14px; font-weight: 900; color: var(--ink); }
+  .stat-panel { width: 122px; flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; border-right: 1px solid var(--line); background: #fafbfc; padding: 10px; }
+  .stat-caption { font-size: 9px; font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: .4px; }
+  .stat-count { font-size: 12px; font-weight: 900; color: var(--scarlet); }
+  .stat-count.normal { color: #166534; }
+  .stat-legend { display: flex; flex-direction: column; gap: 2px; font-size: 8px; color: var(--muted); }
+  .stat-legend span { display: inline-flex; align-items: center; gap: 4px; }
+  .legend-dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
+  .legend-dot.abnormal { background: #b91c1c; }
+  .legend-dot.normal { background: #16a34a; }
+  .report-body { display: grid; grid-template-columns: minmax(0, 1fr) 122px; border: 1px solid var(--line); border-top: 0; border-radius: 0 0 8px 8px; overflow: hidden; }
+  .report-body table { border: 0; }
+  .summary { margin-top: 14px; border: 1px solid #f0dde3; border-radius: 10px; padding: 10px 12px; background: var(--soft); }
+  .summary h2 { margin: 0 0 8px; font-size: 12px; color: var(--scarlet); text-transform: uppercase; letter-spacing: .4px; }
+  .summary-grid { display: flex; flex-wrap: wrap; gap: 6px; }
+  .summary-item { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 4px 8px; }
+  .summary-item .code { font-size: 11px; font-weight: 800; color: var(--ink); }
+  .report-block { margin-top: 18px; break-inside: avoid; }
+  .section-head { display: flex; align-items: center; gap: 10px; background: linear-gradient(90deg, var(--scarlet), #b23a5b); color: #fff; padding: 8px 12px; border-radius: 8px 8px 0 0; }
+  .section-index { width: 24px; height: 24px; border-radius: 50%; background: rgba(255, 255, 255, .2); display: grid; place-items: center; font-weight: 800; font-size: 12px; }
+  .section-head h2 { font-size: 13px; margin: 0; }
+  .section-head p { font-size: 10px; margin: 2px 0 0; opacity: .85; }
+  table { width: 100%; border-collapse: collapse; font-size: 11px; }
+  th { background: #f6f7f9; color: #374151; text-align: left; padding: 7px 8px; border: 1px solid var(--line); font-size: 10px; text-transform: uppercase; letter-spacing: .3px; }
+  td { padding: 7px 8px; border: 1px solid var(--line); vertical-align: middle; }
+  tbody tr:nth-child(even) { background: #fafbfc; }
+  td.num { width: 28px; text-align: center; color: var(--muted); }
+  td.value strong { font-size: 13px; color: var(--ink); }
+  .flag { display: inline-block; min-width: 56px; text-align: center; border-radius: 999px; padding: 2px 8px; font-size: 9px; font-weight: 800; }
+  .flag.normal { background: #dcfce7; color: #166534; }
+  .flag.high, .flag.low { background: #fef3c7; color: #92400e; }
+  .flag.critical-high, .flag.critical-low { background: #fee2e2; color: #991b1b; }
+  .footer { margin-top: 20px; border-top: 1px solid var(--line); padding-top: 10px; display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; font-size: 10px; color: var(--muted); }
+  .signature { min-width: 180px; text-align: center; }
+  .signature-line { border-top: 1px solid #9ca3af; margin-top: 22px; padding-top: 4px; font-weight: 700; color: var(--ink); }
+  .footer-image { max-height: 48px; max-width: 100%; object-fit: contain; }
+  @page { size: A4; margin: 0; }
+  @media print {
+    body { background: #fff; }
+    .toolbar { display: none; }
+    .page { width: auto; min-height: auto; margin: 0; padding: 12mm 12mm; box-shadow: none; }
+  }
 </style>
 </head>
 <body>
-<header>
-  <div><h1>Scarlet Care — ${onlyItem ? 'تقرير نتيجة مختبر' : 'تقرير نتيجة مختبر شامل'}</h1><div class="meta">مستشفى سكارلت العام</div></div>
-  <div class="meta">رقم العينة: <strong>${escapeHtml(sampleReference(order))}</strong><br />التاريخ: ${escapeHtml(new Date().toLocaleString('ar-SD'))}<br />عدد الفحوصات: ${printableItems.length}</div>
-</header>
-<div class="patient meta">
-  <strong>المريض:</strong> ${escapeHtml(patientDisplayName(order.patient, 'ar'))} &nbsp;|&nbsp;
-  <strong>رقم الملف:</strong> ${escapeHtml(order.patient?.mrn ?? '—')} &nbsp;|&nbsp;
-  <strong>الطبيب:</strong> ${escapeHtml(order.doctor?.name ?? '—')}<br />
-  <strong>الفرع:</strong> ${escapeHtml(order.branch?.name_ar ?? '—')}
-</div>
-${sections}
-<footer>
-  <div>إجمالي الفحوصات: ${printableItems.length} — جميع النتائج مدخلة ومعتمدة</div>
-  <div>توقيع المُعتمد: ${escapeHtml(printableItems[0]?.approved_by_user?.name ?? '—')}</div>
-</footer>
-<script>window.onload = function () { window.print(); };</script>
+<div class="toolbar"><button type="button" title="Print or save this report as PDF" onclick="window.print()">Save as PDF / Print</button></div>
+<main class="page">
+  <div class="watermark">
+    ${watermarkUrl
+      ? `<img src="${escapeHtml(watermarkUrl)}" alt="watermark" />`
+      : '<span>SCARLET</span>'}
+  </div>
+  <div class="content">
+    <header class="brand-row">
+      <div class="brand-left">
+        ${logoUrl
+          ? `<img class="logo" src="${escapeHtml(logoUrl)}" alt="logo" />`
+          : '<div class="logo-fallback">S</div>'}
+        <div>
+          <h1>${escapeHtml(hospitalName)}</h1>
+          <div class="tagline">Laboratory result report</div>
+        </div>
+      </div>
+      <div class="sample-box">
+        Sample no. <strong dir="ltr">${escapeHtml(sampleReference(order))}</strong><br />
+        Printed: ${escapeHtml(printedAt)}<br />
+        Tests: ${printableItems.length}
+      </div>
+    </header>
+
+    ${headerUrl ? `<img class="banner" src="${escapeHtml(headerUrl)}" alt="report header" />` : ''}
+
+    <section class="patient-card">
+      <div class="span-2 patient-item">${pdfIcon('user')}<div class="patient-meta"><div class="label">اسم المريض</div><div class="value-text">${escapeHtml(patientName)}</div></div></div>
+      <div class="patient-item">${pdfIcon('user')}<div class="patient-meta"><div class="label">النوع</div><div class="value-text">${escapeHtml(genderArabic)}</div></div></div>
+      <div class="patient-item">${pdfIcon('calendar')}<div class="patient-meta"><div class="label">العمر</div><div class="value-text">${escapeHtml(ageArabic)}</div></div></div>
+      <div class="span-2 patient-item">${pdfIcon('home')}<div class="patient-meta"><div class="label">السكن</div><div class="value-text">${escapeHtml(addressArabic)}</div></div></div>
+      <div class="span-2 patient-item">${pdfIcon('stethoscope')}<div class="patient-meta"><div class="label">الطبيب المعالج</div><div class="value-text">${escapeHtml(doctorArabic)}</div></div></div>
+      <div class="span-2 patient-item">${pdfIcon('file')}<div class="patient-meta"><div class="label">رقم ملف المريض</div><div class="value-text" dir="ltr">${escapeHtml(order.patient?.mrn ?? '—')}</div></div></div>
+      <div class="span-2 patient-item">${pdfIcon('hash')}<div class="patient-meta"><div class="label">رقم زيارة المريض</div><div class="value-text" dir="ltr">${escapeHtml(visitNumber)}</div></div></div>
+    </section>
+
+    <section class="summary">
+      <h2>Result summary</h2>
+      <div class="summary-grid">${summaryRows}</div>
+    </section>
+
+    ${sections}
+
+    <footer class="footer">
+      <div>
+        <div>Total tests: ${printableItems.length} — All results entered and approved</div>
+        ${hospitalAddress || hospitalPhone ? `<div style="margin-top:4px">${escapeHtml(hospitalAddress)}${hospitalAddress && hospitalPhone ? ' &nbsp;•&nbsp; ' : ''}${escapeHtml(hospitalPhone)}</div>` : ''}
+        ${footerUrl ? `<img class="footer-image" src="${escapeHtml(footerUrl)}" alt="report footer" />` : ''}
+      </div>
+      <div class="signature">
+        Approved by
+        <div class="signature-line">${escapeHtml(printableItems[0]?.approved_by_user?.name ?? '—')}</div>
+      </div>
+    </footer>
+  </div>
+</main>
 </body>
 </html>`
 
@@ -953,9 +1123,29 @@ ${sections}
                     </button>
 
                     {item.status === 'approved' ? (
-                      <div className="mt-2 flex items-center justify-center gap-1 rounded-lg bg-sky-50 py-1.5 text-[10px] font-bold text-sky-700">
-                        <BadgeCheck className="h-3 w-3" /> معتمدة — جاهزة للطباعة
-                      </div>
+                      <ColorButton
+                        tone="emerald"
+                        small
+                        full
+                        className="mt-2"
+                        icon={Printer}
+                        loading={printMutation.isPending}
+                        onClick={() => printResult(item)}
+                      >
+                        طباعة هذا الفحص
+                      </ColorButton>
+                    ) : itemHasValues(item, drafts) && canApprove ? (
+                      <ColorButton
+                        tone="sky"
+                        small
+                        full
+                        className="mt-2"
+                        icon={CheckCircle2}
+                        loading={approveMutation.isPending && approveMutation.variables?.id === item.id}
+                        onClick={() => approveMutation.mutate(item)}
+                      >
+                        اعتماد الفحص
+                      </ColorButton>
                     ) : (
                       <ColorButton
                         tone="sky"
@@ -1173,9 +1363,9 @@ ${sections}
                     tone="emerald"
                     icon={Printer}
                     loading={printMutation.isPending}
-                    onClick={() => printResult(selectedItem)}
+                    onClick={() => printResult()}
                   >
-                    طباعة النتيجة
+                    طباعة النتيجة كاملة
                   </ColorButton>
                 ) : null}
               </div>
@@ -1371,6 +1561,96 @@ ${sections}
 
 function sampleReference(order: { registration_number?: number | string | null; order_number: string }): string {
   return String(order.registration_number ?? order.order_number)
+}
+
+function englishFlag(flag: RangeFlag): { label: string; tone: string } {
+  if (flag.tone === 'neutral') return { label: '—', tone: 'normal' }
+  if (flag.tone === 'success') return { label: 'Normal', tone: 'normal' }
+
+  const high = flag.code === 'H'
+  if (flag.tone === 'danger') {
+    return { label: high ? 'Markedly high' : 'Markedly low', tone: high ? 'critical-high' : 'critical-low' }
+  }
+
+  return { label: high ? 'High' : 'Low', tone: high ? 'high' : 'low' }
+}
+
+function pdfIcon(name: 'user' | 'calendar' | 'home' | 'stethoscope' | 'file' | 'hash'): string {
+  const paths: Record<typeof name, string> = {
+    user: '<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
+    calendar: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
+    home: '<path d="m3 10 9-7 9 7v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22v-9h6v9"/>',
+    stethoscope: '<path d="M6 3v6a5 5 0 0 0 10 0V3"/><path d="M4 3v3M8 3v3"/><path d="M17 3v6a5 5 0 0 1 2.6 4.4"/><circle cx="19.5" cy="16" r="3.2"/><path d="M19.5 19.2v1.3a4.5 4.5 0 0 1-9 0v-1.3"/>',
+    file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h8"/>',
+    hash: '<path d="M4 9h16M4 15h16M10 3 8 21M16 3l-2 18"/>',
+  }
+  const doctorIcon = name === 'stethoscope'
+  const className = doctorIcon ? 'p-icon p-icon-doctor' : 'p-icon'
+  const strokeWidth = doctorIcon ? 2.4 : 2
+
+  return `<svg class="${className}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${strokeWidth}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name]}</svg>`
+}
+
+function donutInfo(flags: RangeFlag[]): {
+  style: string
+  label: string
+  caption: string
+  abnormal: number
+  normal: number
+  total: number
+} {
+  const abnormal = flags.filter((flag) => flag.tone === 'warning' || flag.tone === 'danger').length
+  const normal = flags.filter((flag) => flag.tone === 'success').length
+  const total = Math.max(flags.length, 1)
+  const abnormalPercent = Math.round((abnormal / total) * 100)
+  const normalPercent = Math.round((normal / total) * 100)
+
+  return {
+    style: `background: conic-gradient(#b91c1c 0 ${abnormalPercent}%, #16a34a ${abnormalPercent}% ${abnormalPercent + normalPercent}%, #d1d5db ${abnormalPercent + normalPercent}% 100%)`,
+    label: abnormal ? `${abnormal}/${total}` : `${normal}/${total}`,
+    caption: abnormal ? 'Abnormal' : 'Normal',
+    abnormal,
+    normal,
+    total,
+  }
+}
+
+function itemHasValues(item: LabOrderItem, drafts: Record<number, ItemDraft>): boolean {
+  const draft = drafts[item.id]
+  const parameters = item.test?.parameters ?? []
+
+  if (parameters.length) {
+    return parameters.every((parameter) => {
+      const fromDraft = draft?.values[parameter.id]
+      const stored = item.values?.find((value) => value.lab_test_parameter_id === parameter.id)?.value
+      return String(fromDraft ?? stored ?? '').trim().length > 0
+    })
+  }
+
+  return String(draft?.resultValue ?? item.result_value ?? '').trim().length > 0
+}
+
+function itemSummaryEn(item: LabOrderItem, drafts?: Record<number, ItemDraft>): { label: string; tone: string } {
+  const draft = drafts?.[item.id]
+  const parameters = item.test?.parameters ?? []
+  const flags = parameters.length
+    ? parameters.map((parameter) =>
+        evaluateFlag(
+          draft?.values[parameter.id]
+            ?? item.values?.find((value) => value.lab_test_parameter_id === parameter.id)?.value,
+          parameter.reference_range,
+        ),
+      )
+    : [evaluateFlag(draft?.resultValue ?? item.result_value, item.test?.reference_range)]
+
+  const abnormal = flags.filter((flag) => flag.tone === 'warning' || flag.tone === 'danger')
+  if (!abnormal.length) {
+    return flags.some((flag) => flag.tone === 'success')
+      ? { label: 'Normal', tone: 'normal' }
+      : { label: 'Pending', tone: 'normal' }
+  }
+
+  return englishFlag(abnormal.find((flag) => flag.tone === 'danger') ?? abnormal[0])
 }
 
 function nameOfBranch(locale: 'ar' | 'en', ar?: string | null, en?: string | null): string {

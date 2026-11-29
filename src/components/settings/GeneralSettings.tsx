@@ -4,6 +4,7 @@ import { Save, Settings2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { EmptyState, TableSkeleton } from '@/components/ui/PageHeader'
 import { FinancialSettings } from '@/components/settings/FinancialSettings'
+import { ImageSettingField } from '@/components/settings/ImageSettingField'
 import { Button } from '@/components/ui/Button'
 import { Field, Input, Textarea } from '@/components/ui/Field'
 import { api, parseApiError } from '@/lib/api'
@@ -34,6 +35,7 @@ const keyLabels: Record<string, string> = {
   hospital_email: 'البريد الإلكتروني',
   hospital_address_ar: 'العنوان (عربي)',
   hospital_address_en: 'العنوان (إنجليزي)',
+  hospital_logo_url: 'شعار المستشفى',
   brand_tagline_ar: 'الشعار التعريفي (عربي)',
   brand_tagline_en: 'الشعار التعريفي (إنجليزي)',
   queue_display_notice_ar: 'تنبيه شاشة الطابور (عربي)',
@@ -53,6 +55,9 @@ const keyLabels: Record<string, string> = {
   support_email: 'بريد الدعم الفني',
   service_default_price: 'السعر الافتراضي للخدمة',
   lab_auto_approve: 'اعتماد نتائج المختبر تلقائيًا',
+  lab_report_header_image_url: 'ترويسة نتيجة المختبر',
+  lab_report_footer_image_url: 'تذييل نتيجة المختبر',
+  lab_report_watermark_image_url: 'العلامة المائية لنتيجة المختبر',
   lab_device_sync_interval: 'فترة مزامنة أجهزة المختبر (ثانية)',
   lab_allow_empty_results: 'السماح باعتماد نتائج بحقول فارغة',
   whatsapp_enabled: 'تفعيل واتساب',
@@ -62,6 +67,13 @@ const keyLabels: Record<string, string> = {
   display_show_doctor: 'إظهار اسم الطبيب على الشاشة',
   clinic_default_duration: 'مدة الكشف الافتراضية (دقيقة)',
   clinic_allow_overbooking: 'السماح بحجوزات زائدة',
+}
+
+const imageSettingHints: Record<string, string> = {
+  hospital_logo_url: 'يظهر الشعار في رأس تقارير المختبر.',
+  lab_report_header_image_url: 'تظهر أعلى صفحة نتيجة المختبر.',
+  lab_report_footer_image_url: 'تظهر أسفل صفحة نتيجة المختبر.',
+  lab_report_watermark_image_url: 'تظهر بشكل خفيف في خلفية صفحة نتيجة المختبر.',
 }
 
 export function GeneralSettings() {
@@ -176,6 +188,18 @@ export function GeneralSettings() {
           {currentSettings.map((setting) => {
             const label = keyLabels[setting.key] ?? setting.key
             const current = values[setting.key]
+
+            if (setting.key === 'hospital_logo_url' || setting.key.startsWith('lab_report_')) {
+              return (
+                <ImageSettingField
+                  key={setting.key}
+                  settingKey={setting.key}
+                  label={label}
+                  group={setting.group}
+                  hint={imageSettingHints[setting.key]}
+                />
+              )
+            }
 
             if (setting.type === 'boolean') {
               return (
