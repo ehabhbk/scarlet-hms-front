@@ -93,6 +93,10 @@ function escapeHtml(value: string): string {
     .replace(/'/g, '&#039;')
 }
 
+function sampleNumber(order: { registration_number?: number | string | null; order_number: string }): string {
+  return String(order.registration_number ?? order.order_number)
+}
+
 function barcodeSvg(value: string): string {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
   JsBarcode(svg, value, {
@@ -172,7 +176,7 @@ export function SampleCollectionWorkspace({ onNewOrder }: { onNewOrder?: () => v
       if (!needle) return true
 
       const haystack = [
-        order.order_number,
+        sampleNumber(order),
         patientDisplayName(order.patient, locale),
         order.patient?.mrn ?? '',
         order.doctor?.name ?? '',
@@ -184,7 +188,7 @@ export function SampleCollectionWorkspace({ onNewOrder }: { onNewOrder?: () => v
   }, [orders, search, filter, locale])
 
   const printBarcode = (order: LabCollectionOrder) => {
-    const value = String(order.order_number)
+    const value = sampleNumber(order)
     const patient = escapeHtml(patientDisplayName(order.patient, locale))
     const mrn = escapeHtml(order.patient?.mrn ?? '—')
     const items = order.items ?? []
@@ -332,7 +336,7 @@ ${labels}
                 <button
                   key={order.id}
                   type="button"
-                  title={`عينة ${order.order_number} — ${ring.label}`}
+                  title={`عينة ${sampleNumber(order)} — ${ring.label}`}
                   onClick={() => setSelectedOrderId(order.id)}
                   className={cn(
                     'relative flex w-24 shrink-0 flex-col items-center gap-1 rounded-xl border p-1.5 transition',
@@ -348,7 +352,7 @@ ${labels}
                     )}
                     dir="ltr"
                   >
-                    {order.order_number}
+                    {sampleNumber(order)}
                     {RingIcon ? (
                       <span className="absolute -bottom-1 -end-1 grid h-3.5 w-3.5 place-items-center rounded-full bg-white text-scarlet-700 shadow ring-1 ring-black/5">
                         <RingIcon className="h-2.5 w-2.5" />
@@ -377,7 +381,7 @@ ${labels}
       <Modal
         open={Boolean(selectedOrder)}
         onClose={() => setSelectedOrderId(null)}
-        title={selectedOrder ? `سحب عينة رقم ${selectedOrder.order_number}` : ''}
+        title={selectedOrder ? `سحب عينة رقم ${sampleNumber(selectedOrder)}` : ''}
         size="2xl"
         footer={selectedOrder ? (
           <>
@@ -407,7 +411,7 @@ ${labels}
               <div className="relative flex flex-wrap items-center justify-between gap-4">
                 <div className="flex items-center gap-3">
                   <div className="grid h-16 w-16 shrink-0 place-items-center rounded-full border-4 border-white/30 bg-white/10 text-2xl font-black" dir="ltr">
-                    {selectedOrder.order_number}
+                    {sampleNumber(selectedOrder)}
                   </div>
                   <div>
                     <p className="text-[10px] text-white/60">بطاقة المريض والعينة</p>
@@ -528,7 +532,7 @@ ${labels}
                     </p>
                     <div
                       className="[&_svg]:mx-auto [&_svg]:w-full"
-                      dangerouslySetInnerHTML={{ __html: barcodeSvg(String(selectedOrder.order_number)) }}
+                      dangerouslySetInnerHTML={{ __html: barcodeSvg(sampleNumber(selectedOrder)) }}
                     />
                   </div>
                 ))}

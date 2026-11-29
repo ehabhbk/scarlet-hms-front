@@ -680,6 +680,7 @@ export interface LabOrderItem {
 export interface LabOrder {
   id: number
   order_number: string
+  registration_number?: number | string | null
   patient_id: number
   patient?: Patient
   encounter_id?: number | null
@@ -698,6 +699,7 @@ export interface LabOrder {
 export interface LabWorklistOrder {
   id: number
   order_number: string
+  registration_number?: number | string | null
   status: string
   ordered_at?: string | null
   notes?: string | null
@@ -728,6 +730,7 @@ export interface LabWorklistOrder {
 export interface LabCollectionOrder {
   id: number
   order_number: string
+  registration_number?: number | string | null
   status: LabOrder['status']
   ordered_at?: string | null
   notes?: string | null
@@ -1009,6 +1012,7 @@ export interface ReceptionVisitItem {
   patient_amount?: number
   insurance_amount?: number
   quantity: number
+  reference_id?: number | null
   reference_number?: string | null
   doctor_id?: number | null
   doctor_name?: string | null
@@ -1094,6 +1098,7 @@ export interface ReceptionShiftSummary {
 export interface ReceptionVisit {
   id: number
   receipt_number: string
+  registration_number?: number | string | null
   is_editable?: boolean
   kind: 'registration' | 'service' | 'extra'
   parent_visit_id?: number | null

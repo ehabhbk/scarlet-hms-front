@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ComponentType, ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -19,7 +19,6 @@ import {
   Radio,
   RefreshCw,
   RotateCcw,
-  Save,
   Sparkles,
   Stethoscope,
   Trash2,
@@ -32,10 +31,10 @@ import {
 import { toast } from 'sonner'
 import { Badge, type BadgeTone } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
-import { Input, Select } from '@/components/ui/Field'
+import { Input } from '@/components/ui/Field'
 import { Modal } from '@/components/ui/Modal'
 import { api, parseApiError } from '@/lib/api'
-import { useCurrentUser, usePermission } from '@/hooks/useMeta'
+import { usePermission } from '@/hooks/useMeta'
 import { useLocale } from '@/hooks/useLocale'
 import { formatDateTime, patientDisplayName } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -49,22 +48,60 @@ import type {
   LabWorklistOrder,
 } from '@/lib/types'
 
-const fullAccessRoles = ['admin', 'super_admin', 'laboratory_supervisor']
+type RangeFlag = { label: string; tone: BadgeTone; code: string }
 
-function canEnterResults(user: ReturnType<typeof useCurrentUser>): boolean {
-  const roles = user?.role_names ?? []
-  return !roles.includes('sample_collector') || roles.some((role) => fullAccessRoles.includes(role))
+function toLatinDigits(value: string): string {
+  return value
+    .replace(/[٠-٩]/g, (digit) => String(digit.charCodeAt(0) - 0x0660))
+    .replace(/[۰-۹]/g, (digit) => String(digit.charCodeAt(0) - 0x06F0))
+    .replace(/,/g, '.')
 }
 
-const flagOptions = [
-  { value: '', label: 'طبيعية' },
-  { value: 'low', label: 'منخفض' },
-  { value: 'high', label: 'مرتفع' },
-  { value: 'critical', label: 'حرج' },
-  { value: 'H', label: 'مرتفع (H)' },
-  { value: 'L', label: 'منخفض (L)' },
-  { value: 'N', label: 'طبيعي (N)' },
-]
+function parseReferenceRange(range?: string | null): { low: number; high: number } | null {
+  if (!range) return null
+  const text = toLatinDigits(range).replace(/[–—]/g, '-')
+  const numbers = text.match(/-?\d+(?:\.\d+)?/g)?.map(Number) ?? []
+
+  if (numbers.length >= 2) {
+    return { low: Math.min(numbers[0], numbers[1]), high: Math.max(numbers[0], numbers[1]) }
+  }
+
+  const below = text.match(/<\s*(\d+(?:\.\d+)?)/)
+  if (below) return { low: 0, high: Number(below[1]) }
+
+  const above = text.match(/>\s*(\d+(?:\.\d+)?)/)
+  if (above) return { low: Number(above[1]), high: Number.MAX_SAFE_INTEGER }
+
+  return null
+}
+
+function evaluateFlag(value: string | number | null | undefined, range?: string | null): RangeFlag {
+  const raw = toLatinDigits(String(value ?? '').trim())
+  const numericValue = Number(raw)
+  const bounds = parseReferenceRange(range)
+
+  if (!raw || !Number.isFinite(numericValue) || !bounds) {
+    return { label: '—', tone: 'neutral', code: '' }
+  }
+
+  if (numericValue >= bounds.low && numericValue <= bounds.high) {
+    return { label: 'طبيعي', tone: 'success', code: '' }
+  }
+
+  const isHigh = numericValue > bounds.high
+  const width = Math.max(bounds.high - bounds.low, Math.abs(bounds.high), 1)
+  const deviation = isHigh
+    ? (numericValue - bounds.high) / width
+    : (bounds.low - numericValue) / width
+
+  if (deviation <= 0.15) {
+    return { label: isHigh ? 'ارتفاع طفيف' : 'انخفاض طفيف', tone: 'warning', code: isHigh ? 'H' : 'L' }
+  }
+  if (deviation <= 0.5) {
+    return { label: isHigh ? 'مرتفع' : 'منخفض', tone: 'warning', code: isHigh ? 'H' : 'L' }
+  }
+  return { label: isHigh ? 'ارتفاع كبير' : 'انخفاض كبير', tone: 'danger', code: isHigh ? 'H' : 'L' }
+}
 
 type Tone = 'scarlet' | 'emerald' | 'sky' | 'amber' | 'violet' | 'slate' | 'rose'
 
@@ -182,9 +219,9 @@ function messageTone(status: string): BadgeTone {
 
 function InfoTile({ label, value, dir }: { label: string; value?: string | null; dir?: 'ltr' | 'rtl' }) {
   return (
-    <div className="rounded-2xl bg-surface-sunken/70 px-3 py-2.5">
-      <p className="text-[11px] font-semibold text-ink-subtle">{label}</p>
-      <p className="mt-1 truncate text-sm font-bold text-ink" dir={dir} title={value ?? ''}>
+    <div className="min-w-0 rounded-xl bg-surface-sunken/70 px-2.5 py-1.5">
+      <p className="truncate text-[10px] font-semibold text-ink-subtle">{label}</p>
+      <p className="mt-0.5 truncate text-xs font-bold text-ink" dir={dir} title={value ?? ''}>
         {value || '—'}
       </p>
     </div>
@@ -222,16 +259,17 @@ function draftFromItem(item: LabOrderItem): ItemDraft {
     (item.values ?? []).map((value) => [value.lab_test_parameter_id, value.value ?? '']),
   )
   return {
+    // Default values are only inserted when the user presses the fill button.
     values: Object.fromEntries(
       (item.test?.parameters ?? []).map((parameter) => [
         parameter.id,
-        existingValues.get(parameter.id) ?? parameter.default_value ?? '',
+        existingValues.get(parameter.id) ?? '',
       ]),
     ),
     flags: Object.fromEntries(
       (item.values ?? []).map((value) => [value.lab_test_parameter_id, value.flag ?? '']),
     ),
-    resultValue: item.result_value ?? item.test?.default_value ?? '',
+    resultValue: item.result_value ?? '',
     resultFlag: item.flag ?? '',
     notes: item.notes ?? '',
     deviceValues: [],
@@ -256,15 +294,12 @@ function devicesForOrder(order: LabWorklistOrder): LabDevice[] {
 export function ResultEntryWorkspace() {
   const locale = useLocale()
   const queryClient = useQueryClient()
-  const user = useCurrentUser()
-  const canManage = usePermission('laboratory.manage')
   const canApprove = usePermission('laboratory.approve')
-  const canEnter = canManage && canEnterResults(user)
 
   const [selectedOrderId, setSelectedOrderId] = useState<number | null>(null)
   const [itemId, setItemId] = useState<number | null>(null)
   const [drafts, setDrafts] = useState<Record<number, ItemDraft>>({})
-  const [showRanges, setShowRanges] = useState(true)
+  const [deviceStatus, setDeviceStatus] = useState<Record<number, boolean>>({})
   const [autoFetch, setAutoFetch] = useState(() => {
     try {
       return localStorage.getItem('scarlet-lab-auto-fetch') === '1'
@@ -279,6 +314,7 @@ export function ResultEntryWorkspace() {
   const [messages, setMessages] = useState<LabDeviceMessage[]>([])
   const [loadingMessages, setLoadingMessages] = useState(false)
   const [busyMessageId, setBusyMessageId] = useState<number | null>(null)
+  const sampleScrollRef = useRef<HTMLDivElement>(null)
 
   const worklistQuery = useQuery({
     queryKey: ['lab-worklist'],
@@ -298,8 +334,8 @@ export function ResultEntryWorkspace() {
   const payment = paymentBadge(selectedOrder?.payment)
   const status = selectedItem ? itemStatus(selectedItem) : { label: 'فارغة', tone: 'neutral' as BadgeTone }
   const canPrint = Boolean(selectedOrder?.all_approved && selectedOrder.items.length)
-  const remainingApprovals = selectedOrder?.items.filter((item) => item.status !== 'approved') ?? []
   const selectedIsApproved = selectedItem?.status === 'approved'
+  const resultFlag = evaluateFlag(draft.resultValue, selectedItem?.test?.reference_range)
 
   useEffect(() => {
     setDrafts((prev) => {
@@ -330,6 +366,38 @@ export function ResultEntryWorkspace() {
   function invalidateWorklist() {
     void queryClient.invalidateQueries({ queryKey: ['lab-worklist'] })
     void queryClient.invalidateQueries({ queryKey: ['lab-order-items'] })
+  }
+
+  function scrollSamples(forward: boolean) {
+    const element = sampleScrollRef.current
+    if (! element) return
+    const isRtl = getComputedStyle(element).direction === 'rtl'
+    element.scrollBy({
+      left: (forward ? 1 : -1) * (isRtl ? -1 : 1) * 200,
+      behavior: 'smooth',
+    })
+  }
+
+  function fillDefaults() {
+    if (!selectedItem || selectedIsApproved) return
+    setDrafts((prev) => {
+      const current = prev[selectedItem.id] ?? draftFromItem(selectedItem)
+      const values = { ...current.values }
+
+      for (const parameter of parameters) {
+        if (parameter.default_value) values[parameter.id] = parameter.default_value
+      }
+
+      return {
+        ...prev,
+        [selectedItem.id]: {
+          ...current,
+          values,
+          resultValue: selectedItem.test?.default_value || current.resultValue,
+        },
+      }
+    })
+    toast.success('تم تعبئة القيم الافتراضية')
   }
 
   function applyResults(
@@ -453,6 +521,7 @@ export function ResultEntryWorkspace() {
 
     const connected = checks.filter((check) => check.ok).length
     const summary = checks.map((check) => `${check.device.code}: ${check.ok ? 'متصل' : 'غير متصل'}`).join(' | ')
+    setDeviceStatus(Object.fromEntries(checks.map((check) => [check.device.id, check.ok])))
 
     if (connected === checks.length) toast.success(`كل الأجهزة متصلة — ${summary}`)
     else toast.error(`${connected}/${checks.length} أجهزة متصلة — ${summary}`)
@@ -465,7 +534,7 @@ export function ResultEntryWorkspace() {
     setLoadingMessages(true)
 
     try {
-      const searches = [selectedOrder.order_number]
+      const searches = [sampleReference(selectedOrder), selectedOrder.order_number]
       if (selectedOrder.patient?.mrn) searches.push(selectedOrder.patient.mrn)
 
       const responses = await Promise.all(
@@ -518,46 +587,27 @@ export function ResultEntryWorkspace() {
 
     if (parameters.length) {
       await api.post(`/lab-order-items/${selectedItem.id}/values`, {
-        values: parameters.map((parameter) => ({
-          parameter_id: parameter.id,
-          value: draft.values[parameter.id] ?? '',
-          flag: draft.flags[parameter.id] || null,
-        })),
+        values: parameters.map((parameter) => {
+          const value = draft.values[parameter.id] ?? ''
+          return {
+            parameter_id: parameter.id,
+            value,
+            flag: evaluateFlag(value, parameter.reference_range).code || null,
+          }
+        }),
       })
     } else {
       await api.post(`/lab-order-items/${selectedItem.id}/result`, {
         result_value: draft.resultValue,
-        flag: draft.resultFlag || null,
+        flag: evaluateFlag(draft.resultValue, selectedItem.test?.reference_range).code || null,
         notes: draft.notes || null,
       })
     }
   }
 
-  const saveMutation = useMutation({
-    mutationFn: persistResult,
-    onSuccess: () => {
-      toast.success('تم حفظ النتيجة، وهي بانتظار التوقيع')
-      invalidateWorklist()
-    },
-    onError: (error) => toast.error(parseApiError(error).message || 'تعذر حفظ النتيجة'),
-  })
-
-  const saveAndNextMutation = useMutation({
-    mutationFn: persistResult,
-    onSuccess: () => {
-      toast.success('تم الحفظ — انتقل إلى الفحص التالي')
-      invalidateWorklist()
-
-      if (items.length > 1 && selectedItem) {
-        const current = items.findIndex((item) => item.id === selectedItem.id)
-        setItemId(items[(current + 1) % items.length]?.id ?? null)
-      }
-    },
-    onError: (error) => toast.error(parseApiError(error).message || 'تعذر حفظ النتيجة'),
-  })
-
   const approveMutation = useMutation({
     mutationFn: async (item: LabOrderItem) => {
+      await persistResult()
       await api.post(`/lab-order-items/${item.id}/approve`)
     },
     onSuccess: () => {
@@ -606,11 +656,13 @@ export function ResultEntryWorkspace() {
     toast.success('تم تفريغ حقول الإدخال')
   }
 
-  function printResult() {
-    if (!selectedOrder || !canPrint) return
+  function printResult(onlyItem?: LabOrderItem) {
+    if (!selectedOrder) return
+    if (onlyItem ? onlyItem.status !== 'approved' : !canPrint) return
     const order = selectedOrder
+    const printableItems = onlyItem ? [onlyItem] : order.items
 
-    const sections = order.items
+    const sections = printableItems
       .map((item, itemIndex) => {
         const parameters = item.test?.parameters ?? []
         const storedValues = item.values ?? []
@@ -625,11 +677,11 @@ export function ResultEntryWorkspace() {
                   <td>${escapeHtml(value?.value ?? '—')}</td>
                   <td>${escapeHtml(parameter.unit ?? '—')}</td>
                   <td>${escapeHtml(parameter.reference_range ?? '—')}</td>
-                  <td>${escapeHtml(value?.flag ?? '—')}</td>
+                  <td>${escapeHtml(evaluateFlag(value?.value, parameter.reference_range).label)}</td>
                 </tr>`
               })
               .join('')
-          : `<tr><td>1</td><td>النتيجة</td><td>${escapeHtml(item.result_value ?? '—')}</td><td>${escapeHtml(item.result_unit ?? '—')}</td><td>—</td><td>${escapeHtml(item.flag ?? '—')}</td></tr>`
+          : `<tr><td>1</td><td>النتيجة</td><td>${escapeHtml(item.result_value ?? '—')}</td><td>${escapeHtml(item.result_unit ?? '—')}</td><td>${escapeHtml(item.test?.reference_range ?? '—')}</td><td>${escapeHtml(evaluateFlag(item.result_value, item.test?.reference_range).label)}</td></tr>`
 
         return `<section class="report-block">
   <h2>${itemIndex + 1}. <span dir="ltr">${escapeHtml(item.test?.code ?? '—')}</span></h2>
@@ -643,7 +695,7 @@ export function ResultEntryWorkspace() {
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="utf-8" />
-<title>نتيجة مختبر شاملة — عينة ${escapeHtml(order.order_number)}</title>
+<title>${onlyItem ? 'نتيجة مختبر' : 'نتيجة مختبر شاملة'} — عينة ${escapeHtml(sampleReference(order))}</title>
 <style>
   body { font-family: Tahoma, Arial, sans-serif; color: #1a1a1a; margin: 28px; }
   header { display: flex; justify-content: space-between; border-bottom: 3px solid #7a1028; padding-bottom: 12px; margin-bottom: 18px; }
@@ -662,8 +714,8 @@ export function ResultEntryWorkspace() {
 </head>
 <body>
 <header>
-  <div><h1>Scarlet Care — تقرير نتيجة مختبر شامل</h1><div class="meta">مستشفى سكارلت العام</div></div>
-  <div class="meta">رقم العينة: <strong>${escapeHtml(order.order_number)}</strong><br />التاريخ: ${escapeHtml(new Date().toLocaleString('ar-SD'))}<br />عدد الفحوصات: ${order.items.length}</div>
+  <div><h1>Scarlet Care — ${onlyItem ? 'تقرير نتيجة مختبر' : 'تقرير نتيجة مختبر شامل'}</h1><div class="meta">مستشفى سكارلت العام</div></div>
+  <div class="meta">رقم العينة: <strong>${escapeHtml(sampleReference(order))}</strong><br />التاريخ: ${escapeHtml(new Date().toLocaleString('ar-SD'))}<br />عدد الفحوصات: ${printableItems.length}</div>
 </header>
 <div class="patient meta">
   <strong>المريض:</strong> ${escapeHtml(patientDisplayName(order.patient, 'ar'))} &nbsp;|&nbsp;
@@ -673,8 +725,8 @@ export function ResultEntryWorkspace() {
 </div>
 ${sections}
 <footer>
-  <div>إجمالي الفحوصات: ${order.items.length} — جميع النتائج مدخلة ومعتمدة</div>
-  <div>توقيع المُعتمد: ${escapeHtml(order.items[0]?.approved_by_user?.name ?? '—')}</div>
+  <div>إجمالي الفحوصات: ${printableItems.length} — جميع النتائج مدخلة ومعتمدة</div>
+  <div>توقيع المُعتمد: ${escapeHtml(printableItems[0]?.approved_by_user?.name ?? '—')}</div>
 </footer>
 <script>window.onload = function () { window.print(); };</script>
 </body>
@@ -720,55 +772,44 @@ ${sections}
     )
   }
 
-  const insuranceLabel = selectedOrder.insurance
-    ? `تأمين: ${selectedOrder.insurance.provider?.name ?? selectedOrder.insurance.policy_number}`
-    : 'بدون تأمين'
-
   return (
     <div className="space-y-4">
-      {/* Hero */}
-      <section className="relative overflow-hidden rounded-3xl bg-gradient-to-l from-scarlet-950 via-scarlet-900 to-scarlet-700 p-5 text-white shadow-lift">
-        <div className="pointer-events-none absolute -start-16 -top-24 h-64 w-64 rounded-full border-[30px] border-white/5" />
-        <div className="pointer-events-none absolute -bottom-24 end-16 h-56 w-56 rounded-full bg-white/5 blur-3xl" />
-
-        <div className="relative flex flex-wrap items-center justify-between gap-5">
-          <div className="flex items-center gap-4">
-            <div
-              className="grid h-20 w-20 shrink-0 place-items-center rounded-full border-4 border-white/30 bg-white/10 text-3xl font-black shadow-inner"
-              dir="ltr"
-            >
-              {selectedOrder.order_number}
-            </div>
-            <div>
-              <p className="flex items-center gap-1.5 text-[11px] font-bold text-white/60">
-                <Sparkles className="h-3.5 w-3.5" /> Scarlet Care · Result Workspace
-              </p>
-              <h1 className="mt-1 text-2xl font-black">عينة رقم {selectedOrder.order_number}</h1>
-              <p className="mt-1 text-sm text-white/70">كل فحص يُجلب من جهازه المخصص تلقائياً برقم العينة</p>
-            </div>
-          </div>
-
+      {/* Sample orbit */}
+      <section className="card p-3">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="rounded-full bg-white/15 px-3 py-1.5 text-xs font-bold ring-1 ring-white/20">
-              {patientDisplayName(selectedOrder.patient, locale)}
-            </span>
+            <h2 className="flex items-center gap-2 text-sm font-black text-ink">
+              <ListChecks className="h-4 w-4 text-scarlet-700" /> مسار العينات
+            </h2>
             <Badge tone={status.tone} dot>{status.label}</Badge>
             <Badge tone={payment.tone} dot>{payment.label}</Badge>
           </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => scrollSamples(false)}
+              disabled={orders.length < 2}
+              title="العينات السابقة"
+              aria-label="العينات السابقة"
+              className="grid h-7 w-7 place-items-center rounded-lg border border-line text-ink-muted transition hover:bg-surface-muted disabled:opacity-40"
+            >
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => scrollSamples(true)}
+              disabled={orders.length < 2}
+              title="العينات التالية"
+              aria-label="العينات التالية"
+              className="grid h-7 w-7 place-items-center rounded-lg border border-line text-ink-muted transition hover:bg-surface-muted disabled:opacity-40"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" />
+            </button>
+            <Badge tone="scarlet">{orders.length} عينة</Badge>
+          </div>
         </div>
-      </section>
 
-      {/* Sample orbit */}
-      <section className="card p-4">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h2 className="flex items-center gap-2 text-sm font-black text-ink">
-            <ListChecks className="h-4 w-4 text-scarlet-700" /> مسار العينات
-            <span className="text-[11px] font-normal text-ink-subtle">رقم العينة = رقم الطلب</span>
-          </h2>
-          <Badge tone="scarlet">{orders.length} عينة</Badge>
-        </div>
-
-        <div className="flex flex-wrap gap-1.5">
+        <div ref={sampleScrollRef} className="grid grid-flow-col grid-rows-2 gap-2.5 overflow-x-auto pb-2" dir="rtl">
           {orders.map((order, index) => {
             const active = order.id === selectedOrder.id
             const ring = ringStyle(order)
@@ -778,13 +819,13 @@ ${sections}
               <button
                 key={order.id}
                 type="button"
-                title={`عينة ${order.order_number} — ${ring.label}`}
+                title={`عينة ${sampleReference(order)} — ${ring.label}`}
                 onClick={() => {
                   setSelectedOrderId(order.id)
                   setItemId(order.items[0]?.id ?? null)
                 }}
                 className={cn(
-                  'relative flex w-24 shrink-0 flex-col items-center gap-1 rounded-xl border p-1.5 transition',
+                  'relative flex w-20 shrink-0 flex-col items-center gap-0.5 rounded-xl border p-1 transition',
                   active
                     ? 'border-scarlet-300 bg-scarlet-50 ring-1 ring-scarlet-200'
                     : 'border-line/60 hover:border-scarlet-200 hover:bg-surface-muted',
@@ -792,22 +833,22 @@ ${sections}
               >
                 <span
                   className={cn(
-                    'relative grid h-9 w-9 place-items-center rounded-full border-2 text-[11px] font-black shadow-sm transition',
+                    'relative grid h-8 w-8 place-items-center rounded-full border-2 text-[10px] font-black shadow-sm transition',
                     ring.shell,
                   )}
                   dir="ltr"
                 >
-                  {order.order_number}
+                  {sampleReference(order)}
                   {RingIcon ? (
                     <span className="absolute -bottom-1 -end-1 grid h-3.5 w-3.5 place-items-center rounded-full bg-white text-scarlet-700 shadow ring-1 ring-black/5">
                       <RingIcon className="h-2.5 w-2.5" />
                     </span>
                   ) : null}
                 </span>
-                <span className={cn('max-w-20 truncate text-[10px] font-bold', active ? 'text-scarlet-900' : 'text-ink')}>
+                <span className={cn('max-w-16 truncate text-[9px] font-bold', active ? 'text-scarlet-900' : 'text-ink')}>
                   {patientDisplayName(order.patient, locale)}
                 </span>
-                <span className={cn('text-[9px] font-bold', ring.label === 'مطبوعة' ? 'text-emerald-700' : ring.label === 'معتمدة' ? 'text-sky-700' : ring.label === 'مدخلة' ? 'text-amber-700' : 'text-ink-subtle')}>
+                <span className={cn('text-[8px] font-bold', ring.label === 'مطبوعة' ? 'text-emerald-700' : ring.label === 'معتمدة' ? 'text-sky-700' : ring.label === 'مدخلة' ? 'text-amber-700' : 'text-ink-subtle')}>
                   {ring.label} · {order.tests_count} فحص
                 </span>
                 <span className="sr-only">#{index + 1}</span>
@@ -817,41 +858,47 @@ ${sections}
         </div>
       </section>
 
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_310px]">
-        <div className="min-w-0 space-y-4">
-          {/* Patient */}
-          <section className="card overflow-hidden">
-            <div className="flex flex-wrap items-center justify-between gap-3 bg-gradient-to-l from-slate-900 via-slate-800 to-slate-700 px-5 py-3.5 text-white">
-              <div className="flex items-center gap-3">
-                <div className="grid h-10 w-10 place-items-center rounded-xl bg-white/15 ring-1 ring-white/20">
-                  <UserRound className="h-5 w-5" />
-                </div>
-                <div>
-                  <p className="text-[10px] text-white/60">بطاقة المريض والتسجيل</p>
-                  <p className="text-base font-black">{patientDisplayName(selectedOrder.patient, locale)}</p>
-                </div>
-              </div>
-              <div className="flex flex-wrap gap-2 text-[11px]">
-                <span className="rounded-full bg-white/10 px-2.5 py-1" dir="ltr">{selectedOrder.patient?.mrn ?? '—'}</span>
-                <span className="rounded-full bg-white/10 px-2.5 py-1">{selectedOrder.doctor?.name ?? '—'}</span>
-              </div>
+      {/* Patient */}
+      <section className="card overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-3 bg-gradient-to-l from-slate-900 via-slate-800 to-slate-700 px-5 py-3.5 text-white">
+          <div className="flex items-center gap-3">
+            <div className="grid h-10 w-10 place-items-center rounded-xl bg-white/15 ring-1 ring-white/20">
+              <UserRound className="h-5 w-5" />
             </div>
-
-            <div className="grid gap-2.5 p-4 sm:grid-cols-2 lg:grid-cols-3">
-              <InfoTile label="رقم المريض" value={selectedOrder.patient?.mrn} dir="ltr" />
-              <InfoTile label="الهاتف" value={selectedOrder.patient?.phone} dir="ltr" />
-              <InfoTile
-                label="الجنس"
-                value={selectedOrder.patient?.gender === 'female' ? 'أنثى' : selectedOrder.patient?.gender === 'male' ? 'ذكر' : null}
-              />
-              <InfoTile label="العمر" value={selectedOrder.patient?.age !== null && selectedOrder.patient?.age !== undefined ? String(selectedOrder.patient.age) : null} />
-              <InfoTile label="العنوان" value={selectedOrder.patient?.address} />
-              <InfoTile label="التأمين" value={insuranceLabel} />
+            <div>
+              <p className="text-[10px] text-white/60">بطاقة المريض والتسجيل</p>
+              <p className="text-base font-black">{patientDisplayName(selectedOrder.patient, locale)}</p>
             </div>
-          </section>
+          </div>
+          <div className="flex flex-wrap gap-2 text-[11px]">
+            <span className="rounded-full bg-white/10 px-2.5 py-1">{selectedOrder.doctor?.name ?? '—'}</span>
+          </div>
+        </div>
 
-          {/* Tests */}
-          <section className="card p-4">
+        <div className={cn(
+          'grid gap-2 p-3 sm:grid-cols-3',
+          selectedOrder.insurance ? 'lg:grid-cols-6' : 'lg:grid-cols-5',
+        )}>
+          <InfoTile label="رقم المريض" value={selectedOrder.patient?.mrn} dir="ltr" />
+          <InfoTile label="رقم الهاتف" value={selectedOrder.patient?.phone} dir="ltr" />
+          <InfoTile
+            label="الجنس"
+            value={selectedOrder.patient?.gender === 'female' ? 'أنثى' : selectedOrder.patient?.gender === 'male' ? 'ذكر' : null}
+          />
+          <InfoTile label="السكن" value={selectedOrder.patient?.address} />
+          <InfoTile label="سجل بواسطة" value={selectedOrder.items[0]?.sample_collector_user?.name} />
+          {selectedOrder.insurance ? (
+            <InfoTile
+              label="التأمين"
+              value={selectedOrder.insurance.provider?.name ?? selectedOrder.insurance.policy_number}
+            />
+          ) : null}
+        </div>
+      </section>
+
+      <div className="grid gap-4 xl:grid-cols-[260px_minmax(0,1fr)_280px]">
+        {/* Tests */}
+        <section className="card p-3 xl:sticky xl:top-4 xl:self-start">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="flex items-center gap-2 text-sm font-black text-ink">
@@ -860,33 +907,9 @@ ${sections}
                 </h2>
                 <p className="mt-0.5 text-[11px] text-ink-subtle">الجهاز المخصص ظاهر تحت كل فحص — لا حاجة لاختياره يدوياً</p>
               </div>
-              <div className="flex items-center gap-1.5">
-                <ColorButton
-                  tone="slate"
-                  small
-                  icon={ChevronRight}
-                  onClick={() => {
-                    const current = items.findIndex((item) => item.id === selectedItem.id)
-                    setItemId(items[(current - 1 + items.length) % items.length]?.id ?? null)
-                  }}
-                >
-                  السابق
-                </ColorButton>
-                <ColorButton
-                  tone="slate"
-                  small
-                  icon={ChevronLeft}
-                  onClick={() => {
-                    const current = items.findIndex((item) => item.id === selectedItem.id)
-                    setItemId(items[(current + 1) % items.length]?.id ?? null)
-                  }}
-                >
-                  التالي
-                </ColorButton>
-              </div>
             </div>
 
-            <div className="flex gap-2.5 overflow-x-auto pb-2">
+            <div className="flex max-h-[70vh] flex-col gap-2 overflow-y-auto scrollbar-none pe-1">
               {items.map((item, index) => {
                 const itemState = itemStatus(item)
                 const active = item.id === selectedItem.id
@@ -897,7 +920,7 @@ ${sections}
                   <div
                     key={item.id}
                     className={cn(
-                      'min-w-56 shrink-0 rounded-2xl border p-3 transition',
+                      'w-full shrink-0 rounded-xl border p-2 transition',
                       active
                         ? 'border-scarlet-400 bg-scarlet-50 ring-2 ring-scarlet-100'
                         : 'border-line bg-surface hover:border-scarlet-200',
@@ -942,7 +965,7 @@ ${sections}
           </section>
 
           {/* Result entry */}
-          <section className="card p-4 sm:p-5">
+          <section className="card p-4">
             <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
@@ -961,19 +984,12 @@ ${sections}
 
               <div className="flex flex-wrap gap-2">
                 <ColorButton
-                  tone="emerald"
-                  icon={Zap}
-                  loading={autoFetching}
-                  onClick={() => void fetchAll(selectedOrder, true)}
+                  tone="violet"
+                  icon={Sparkles}
+                  disabled={selectedIsApproved}
+                  onClick={fillDefaults}
                 >
-                  جلب كل النتائج الجاهزة
-                </ColorButton>
-                <ColorButton
-                  tone={showRanges ? 'violet' : 'slate'}
-                  icon={Info}
-                  onClick={() => setShowRanges((value) => !value)}
-                >
-                  {showRanges ? 'إخفاء المدى الطبيعي' : 'إظهار المدى الطبيعي'}
+                  تعبئة القيم الافتراضية
                 </ColorButton>
               </div>
             </div>
@@ -999,38 +1015,34 @@ ${sections}
             ) : null}
 
             {parameters.length ? (
-              <div className="table-shell">
+              <div className="table-shell" dir="ltr">
                 <table className="data-table">
                   <thead>
                     <tr>
-                      <th>#</th>
-                      <th>البراميتر</th>
-                      <th>الوحدة</th>
-                      <th>المدى الطبيعي</th>
-                      <th>القيمة</th>
-                      <th>العلامة</th>
+                      <th className="text-start">البراميتر</th>
+                      <th className="text-start">القيمة</th>
+                      <th className="text-start">الوحدة</th>
+                      <th className="text-start">المدى الطبيعي</th>
+                      <th className="text-start">العلامة</th>
                     </tr>
                   </thead>
                   <tbody>
                     {parameters.map((parameter, index) => {
                       const fromDevice = draft.deviceValues.some((value) => value.parameter_id === parameter.id)
+                      const evaluated = evaluateFlag(draft.values[parameter.id] ?? '', parameter.reference_range)
 
                       return (
                         <tr key={parameter.id}>
-                          <td className="text-xs text-ink-subtle">{index + 1}</td>
                           <td>
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex items-center gap-1.5" dir="ltr">
+                              <span className="text-[10px] text-ink-subtle">{index + 1}</span>
                               <p className="font-bold text-ink" dir="ltr">{parameter.code ?? '—'}</p>
                               {fromDevice ? <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" title="من الجهاز" /> : null}
                             </div>
                           </td>
-                          <td className="text-xs">{parameter.unit ?? '—'}</td>
-                          <td className="text-xs">
-                            {showRanges ? (parameter.reference_range ?? '—') : <span className="text-ink-subtle">مخفي</span>}
-                          </td>
                           <td>
                             <Input
-                              className="w-28"
+                              className="w-32"
                               disabled={selectedIsApproved}
                               value={draft.values[parameter.id] ?? ''}
                               onChange={(event) =>
@@ -1043,27 +1055,24 @@ ${sections}
                                 }))
                               }
                               placeholder="القيمة"
+                              dir="ltr"
                             />
                           </td>
                           <td>
-                            <Select
-                              className="w-28"
-                              disabled={selectedIsApproved}
-                              value={draft.flags[parameter.id] ?? ''}
-                              onChange={(event) =>
-                                setDrafts((prev) => ({
-                                  ...prev,
-                                  [selectedItem.id]: {
-                                    ...(prev[selectedItem.id] ?? draftFromItem(selectedItem)),
-                                    flags: { ...(prev[selectedItem.id] ?? draftFromItem(selectedItem)).flags, [parameter.id]: event.target.value },
-                                  },
-                                }))
-                              }
+                            <span
+                              className="inline-flex min-w-12 items-center justify-center rounded-lg bg-surface-sunken/70 px-2 py-1 text-[11px] font-bold text-ink-muted"
+                              dir="rtl"
+                              title={parameter.unit ?? ''}
                             >
-                              {flagOptions.map((option) => (
-                                <option key={option.value} value={option.value}>{option.label}</option>
-                              ))}
-                            </Select>
+                              {parameter.unit ?? '—'}
+                            </span>
+                          </td>
+                          <td className="text-xs" dir="rtl">
+                            <span className="block text-[10px] font-semibold text-ink-subtle">المدى الطبيعي</span>
+                            <span className="mt-0.5 block font-bold text-ink" dir="ltr">{parameter.reference_range ?? '—'}</span>
+                          </td>
+                          <td>
+                            <Badge tone={evaluated.tone} dot={evaluated.label !== '—'}>{evaluated.label}</Badge>
                           </td>
                         </tr>
                       )
@@ -1074,45 +1083,39 @@ ${sections}
             ) : (
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
-                  <p className="mb-1 text-xs font-bold text-ink">قيمة النتيجة</p>
-                  <Input
-                    disabled={selectedIsApproved}
-                    value={draft.resultValue}
-                    onChange={(event) =>
-                      setDrafts((prev) => ({
-                        ...prev,
-                        [selectedItem.id]: {
-                          ...(prev[selectedItem.id] ?? draftFromItem(selectedItem)),
-                          resultValue: event.target.value,
-                        },
-                      }))
-                    }
-                    placeholder="مثال: 13.5"
-                    dir="ltr"
-                  />
-                  {showRanges && selectedItem.test?.reference_range ? (
-                    <p className="mt-1 text-[11px] text-ink-subtle">المدى الطبيعي: {selectedItem.test.reference_range}</p>
-                  ) : null}
+                  <p className="mb-1 text-xs font-bold text-ink">القيمة</p>
+                  <div className="flex items-start gap-2" dir="ltr">
+                    <Input
+                      className="w-32"
+                      disabled={selectedIsApproved}
+                      value={draft.resultValue}
+                      onChange={(event) =>
+                        setDrafts((prev) => ({
+                          ...prev,
+                          [selectedItem.id]: {
+                            ...(prev[selectedItem.id] ?? draftFromItem(selectedItem)),
+                            resultValue: event.target.value,
+                          },
+                        }))
+                      }
+                      placeholder="مثال: 13.5"
+                      dir="ltr"
+                    />
+                    <span
+                      className="inline-flex min-w-12 items-center justify-center rounded-lg bg-surface-sunken/70 px-2 py-2 text-[11px] font-bold text-ink-muted"
+                      dir="rtl"
+                    >
+                      {selectedItem.test?.unit ?? '—'}
+                    </span>
+                    <div className="flex-1 rounded-xl bg-surface-sunken/70 px-2.5 py-1.5" dir="rtl">
+                      <p className="text-[10px] font-semibold text-ink-subtle">المدى الطبيعي</p>
+                      <p className="mt-0.5 text-xs font-bold text-ink" dir="ltr">{selectedItem.test?.reference_range ?? '—'}</p>
+                    </div>
+                  </div>
                 </div>
                 <div>
                   <p className="mb-1 text-xs font-bold text-ink">العلامة</p>
-                  <Select
-                    disabled={selectedIsApproved}
-                    value={draft.resultFlag}
-                    onChange={(event) =>
-                      setDrafts((prev) => ({
-                        ...prev,
-                        [selectedItem.id]: {
-                          ...(prev[selectedItem.id] ?? draftFromItem(selectedItem)),
-                          resultFlag: event.target.value,
-                        },
-                      }))
-                    }
-                  >
-                    {flagOptions.map((option) => (
-                      <option key={option.value} value={option.value}>{option.label}</option>
-                    ))}
-                  </Select>
+                  <Badge tone={resultFlag.tone} dot={resultFlag.label !== '—'}>{resultFlag.label}</Badge>
                 </div>
                 <div className="sm:col-span-2">
                   <p className="mb-1 text-xs font-bold text-ink">ملاحظات</p>
@@ -1133,7 +1136,7 @@ ${sections}
               </div>
             )}
 
-            <div className="sticky bottom-3 z-10 mt-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface/95 p-3 shadow-lift backdrop-blur">
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface-muted/40 p-3">
               <div className="flex flex-wrap items-center gap-2 text-xs text-ink-subtle">
                 <Stethoscope className="h-4 w-4" />
                 <span>{selectedOrder.doctor?.name ?? '—'}</span>
@@ -1143,30 +1146,7 @@ ${sections}
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                {selectedItem.status !== 'approved' ? (
-                  <>
-                    <ColorButton
-                      tone="sky"
-                      icon={Save}
-                      disabled={!canEnter}
-                      loading={saveMutation.isPending}
-                      onClick={() => saveMutation.mutate()}
-                    >
-                      حفظ
-                    </ColorButton>
-                    <ColorButton
-                      tone="violet"
-                      icon={Save}
-                      disabled={!canEnter}
-                      loading={saveAndNextMutation.isPending}
-                      onClick={() => saveAndNextMutation.mutate()}
-                    >
-                      حفظ والتالي
-                    </ColorButton>
-                  </>
-                ) : null}
-
-                {canApprove && selectedItem.status === 'entered' ? (
+                {!selectedIsApproved && canApprove ? (
                   <ColorButton
                     tone="emerald"
                     icon={CheckCircle2}
@@ -1177,32 +1157,19 @@ ${sections}
                   </ColorButton>
                 ) : null}
 
-                {canPrint ? (
+                {selectedIsApproved ? (
                   <ColorButton
                     tone="emerald"
                     icon={Printer}
                     loading={printMutation.isPending}
-                    onClick={printResult}
+                    onClick={() => printResult(selectedItem)}
                   >
-                    طباعة النتيجة كاملة ({selectedOrder.items.length} فحوصات)
+                    طباعة النتيجة
                   </ColorButton>
-                ) : remainingApprovals.length ? (
-                  <ColorButton
-                    tone="amber"
-                    icon={CheckCircle2}
-                    onClick={() => setItemId(remainingApprovals[0]?.id ?? null)}
-                  >
-                    تبقّى {remainingApprovals.length} فحص للاعتماد
-                  </ColorButton>
-                ) : (
-                  <span className="flex items-center gap-1.5 rounded-xl bg-slate-100 px-3 py-2 text-[11px] font-bold text-slate-500">
-                    <Info className="h-3.5 w-3.5" /> الطباعة بعد إدخال واعتماد كل الفحوصات
-                  </span>
-                )}
+                ) : null}
               </div>
             </div>
           </section>
-        </div>
 
         {/* Control rail */}
         <aside className="space-y-4 xl:sticky xl:top-4 xl:self-start">
@@ -1260,7 +1227,17 @@ ${sections}
                 {mappedDevices.map((device) => (
                   <div key={device.id} className="rounded-xl border border-line bg-surface-muted/40 p-2.5">
                     <div className="flex items-center justify-between gap-2">
-                      <p className="truncate text-xs font-bold text-ink">{device.name}</p>
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <Wifi
+                          className={cn(
+                            'h-3.5 w-3.5 shrink-0',
+                            (deviceStatus[device.id] ?? device.status === 'active')
+                              ? 'text-emerald-600'
+                              : 'text-rose-600',
+                          )}
+                        />
+                        <p className="truncate text-xs font-bold text-ink">{device.name}</p>
+                      </div>
                       <Badge tone="neutral">{device.protocol}</Badge>
                     </div>
                     <p className="mt-1 truncate text-[10px] text-ink-subtle" dir="ltr">
@@ -1333,7 +1310,7 @@ ${sections}
         open={messagesOpen}
         onClose={() => setMessagesOpen(false)}
         title="رسائل أجهزة المختبر"
-        description={`الرسائل المرتبطة بالعينة رقم ${selectedOrder.order_number}`}
+        description={`الرسائل المرتبطة بالعينة رقم ${sampleReference(selectedOrder)}`}
         size="lg"
         footer={<Button variant="outline" onClick={() => setMessagesOpen(false)}>إغلاق</Button>}
       >
@@ -1372,13 +1349,17 @@ ${sections}
           <div className="py-6 text-center text-sm text-ink-muted">
             <p>لا توجد رسائل جهاز مرتبطة بهذا الرقم.</p>
             <p className="mt-2 text-xs">
-              الجلب يقرأ ما أرسله الجهاز إلى خادم النظام فقط. تأكد أن الجهاز يرسل النتيجة إلى الخادم عبر HL7 على المنفذ 2575 أو ASTM على المنفذ 2576، وأن رقم العينة في الرسالة هو {selectedOrder.order_number}.
+              الجلب يقرأ ما أرسله الجهاز إلى خادم النظام فقط. تأكد أن الجهاز يرسل النتيجة إلى الخادم عبر HL7 على المنفذ 2575 أو ASTM على المنفذ 2576، وأن رقم العينة في الرسالة هو {sampleReference(selectedOrder)}.
             </p>
           </div>
         )}
       </Modal>
     </div>
   )
+}
+
+function sampleReference(order: { registration_number?: number | string | null; order_number: string }): string {
+  return String(order.registration_number ?? order.order_number)
 }
 
 function nameOfBranch(locale: 'ar' | 'en', ar?: string | null, en?: string | null): string {
