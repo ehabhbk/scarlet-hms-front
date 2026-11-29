@@ -323,6 +323,7 @@ export interface Encounter {
   encounter_number: string
   patient_id: number
   patient?: Patient
+  insurance?: { provider?: string | null; policy_number?: string | null; coverage_percent?: number | string | null } | null
   branch_id: number
   branch?: Branch
   department_id: number
@@ -640,6 +641,7 @@ export interface LabTest {
   category?: string | null
   unit?: string | null
   reference_range?: string | null
+  default_value?: string | null
   price: number
   is_active: boolean
 }
@@ -1072,9 +1074,12 @@ export interface ReceptionShiftTotals {
   patient_amount: number
   insurance_amount: number
   collected: number
+  outstanding: number
   opening_balance: number
   expected_cash: number
   receipts_count: number
+  paid_receipts_count: number
+  unpaid_receipts_count: number
   by_payment_method: Array<{ id: number | null; code: string; name_ar: string; name_en?: string | null; amount: number; count: number }>
   by_user: Array<{ id: number | null; name: string; username: string; amount: number; count: number }>
   by_department: Array<{ id: number | null; name_ar: string; name_en?: string | null; amount: number; count: number }>
@@ -1104,14 +1109,17 @@ export interface ReceptionVisit {
   parent_visit_id?: number | null
   shift_id?: number | null
   shift_number?: string | null
+  queue_ticket_id?: number | null
   queue_number: number
   queue_label: string
+  queue_status?: string | null
   queue_date?: string | null
   patient: {
     id: number | null
     mrn?: string | null
     name_ar: string
     name_en: string
+    gender?: string | null
     age?: number | null
     phone?: string | null
     address?: string | null
@@ -1360,6 +1368,7 @@ export interface LabTestParameter {
   name_en?: string | null
   unit?: string | null
   reference_range?: string | null
+  default_value?: string | null
   sort_order: number
 }
 

@@ -4,15 +4,18 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import {
   Banknote,
+  Bell,
   Building2,
   CalendarDays,
   Check,
   CircleDollarSign,
   CreditCard,
+  ExternalLink,
   FileBarChart,
   FlaskConical,
   Lock,
   MoreHorizontal,
+  Pencil,
   Percent,
   Play,
   Plus,
@@ -87,6 +90,19 @@ type PatientGroup = {
   visits: ReceptionVisit[]
 }
 
+type PublicQueueTicket = {
+  number: string
+  status: string
+  department_ar?: string | null
+  department_en?: string | null
+}
+
+type PublicQueueBoard = {
+  current: PublicQueueTicket | null
+  next: PublicQueueTicket[]
+  waiting_count: number
+}
+
 type ItemTarget = { item: ReceptionVisitItem; visit: ReceptionVisit }
 type ActionMode = 'doctor' | 'nurse' | 'discount' | 'payment'
 type ActionTarget = ItemTarget & { mode: ActionMode }
@@ -107,6 +123,11 @@ const toggleId = (values: number[], id: number) =>
 const itemName = (item: { name_ar?: string | null; name_en?: string | null }, locale: string) =>
   (locale === 'ar' ? item.name_ar : item.name_en || item.name_ar) ?? ''
 const moneyNumber = (value: number) => Math.round(value * 100) / 100
+const splitName = (name: string): [string, string] => {
+  const parts = name.trim().split(/\s+/).filter(Boolean)
+  const first = parts.shift() ?? ''
+  return [first, parts.join(' ') || first]
+}
 const newPaymentRow = (methodId = ''): PaymentRow => ({
   key: `pay-${Date.now()}-${Math.random().toString(36).slice(2)}`,
   payment_method_id: methodId,
@@ -136,6 +157,9 @@ export function ReceptionPage() {
   const canManageShift = usePermission('reception.shift.manage')
   const canDiscount = usePermission('reception.discount')
   const canManage = useAnyPermission(['reception.manage', 'payments.collect'])
+  const canUpdatePatient = usePermission('patients.update')
+  const canQueueManage = usePermission('queues.manage')
+  const canCallQueue = canManage || canQueueManage
 
   const [selectedShiftId, setSelectedShiftId] = useState<number | null>(null)
   const [shiftModalOpen, setShiftModalOpen] = useState(false)
@@ -143,6 +167,8 @@ export function ReceptionPage() {
   const [selectedDepartmentId, setSelectedDepartmentId] = useState('')
   const [patientFormOpen, setPatientFormOpen] = useState(false)
   const [patientForm, setPatientForm] = useState<PatientForm>(emptyPatient)
+  const [editingPatientId, setEditingPatientId] = useState<number | null>(null)
+  const [editPatientForm, setEditPatientForm] = useState<PatientForm>(emptyPatient)
   const [selectedPatientId, setSelectedPatientId] = useState<number | null>(null)
 
   const [addKind, setAddKind] = useState<AddKind | null>(null)
@@ -288,6 +314,21 @@ export function ReceptionPage() {
     enabled: Boolean(activeShiftId),
   })
 
+  const queueBoardQuery = useQuery({
+    queryKey: ['reception', 'public-queue', currentUser?.branch_id, selectedDepartmentId, shiftDate],
+    queryFn: async () => {
+      const { data } = await api.get<ApiEnvelope<PublicQueueBoard>>(`/public/queues/${currentUser?.branch_id}`, {
+        params: {
+          department_id: Number(selectedDepartmentId) || undefined,
+          date: shiftDate,
+        },
+      })
+      return data.data
+    },
+    enabled: Boolean(currentUser?.branch_id && selectedDepartmentId),
+    refetchInterval: 5000,
+  })
+
   const departments = departmentsQuery.data ?? []
   const openDepartments = shift?.open_departments ?? []
   const selectedDepartment = departments.find((item) => String(item.id) === selectedDepartmentId)
@@ -330,6 +371,12 @@ export function ReceptionPage() {
 
   const selectedGroup = patientGroups.find((group) => group.patient.id === selectedPatientId) ?? null
   const selectedPatientVisits = selectedGroup?.visits ?? []
+  const nextQueueNumber = queueBoardQuery.data?.next?.[0]?.number ?? null
+  const queueAheadCount = (queueLabel: string) => {
+    const index = queueBoardQuery.data?.next.findIndex((ticket) => ticket.number === queueLabel) ?? -1
+    return index > 0 ? index : 0
+  }
+  const isPatientNext = (queueLabel: string) => Boolean(nextQueueNumber && nextQueueNumber === queueLabel)
   const coveragePercent = Number(providers.find((provider) => provider.id === (
     selectedGroup?.patient.insurance_provider_id
     ?? selectedPatientVisits[0]?.patient.insurance_provider_id
@@ -806,6 +853,47 @@ export function ReceptionPage() {
     onError: (error) => toast.error(parseApiError(error).message),
   })
 
+  const updatePatientMutation = useMutation({
+    mutationFn: async () => {
+      if (! editingPatientId) throw new Error('No patient selected')
+      const [firstName, lastName] = splitName(editPatientForm.name.trim())
+      const { data } = await api.patch<ApiEnvelope<ReceptionVisit['patient']>>(`/patients/${editingPatientId}`, {
+        first_name_ar: firstName,
+        last_name_ar: lastName,
+        gender: editPatientForm.gender,
+        age: Number(editPatientForm.age || 0),
+        phone: editPatientForm.phone.trim(),
+        address: editPatientForm.address.trim(),
+        insurance_provider_id: editPatientForm.insurance_provider_id
+          ? Number(editPatientForm.insurance_provider_id)
+          : null,
+      })
+      return data.data
+    },
+    onSuccess: () => {
+      setEditingPatientId(null)
+      setEditPatientForm(emptyPatient)
+      invalidateReception()
+      toast.success(locale === 'ar' ? 'تم تعديل بيانات المريض' : 'Patient details updated')
+    },
+    onError: (error) => toast.error(parseApiError(error).message),
+  })
+
+  const callQueueMutation = useMutation({
+    mutationFn: async (visit: ReceptionVisit) => {
+      const { data } = await api.post<ApiEnvelope<{ display_number: string }>>(
+        `/reception/visits/${visit.id}/queue/call`,
+      )
+      return data.data
+    },
+    onSuccess: (result) => {
+      toast.success(locale === 'ar' ? `تم نداء المريض ${result.display_number}` : `Called patient ${result.display_number}`)
+      invalidateReception()
+      void queryClient.invalidateQueries({ queryKey: ['reception', 'public-queue'] })
+    },
+    onError: (error) => toast.error(parseApiError(error).message),
+  })
+
   const handleRegister = (event: FormEvent) => {
     event.preventDefault()
     if (! selectedDepartmentId || ! selectedDepartment?.is_open || ! shiftOpen) return
@@ -864,6 +952,25 @@ export function ReceptionPage() {
 
   const selectPatient = (group: PatientGroup) => {
     setSelectedPatientId(group.patient.id ?? null)
+  }
+
+  const openPatientEdit = (group: PatientGroup) => {
+    const patient = group.patient
+    if (! patient.id) return
+    setEditingPatientId(patient.id)
+    setEditPatientForm({
+      name: patient.name_ar || patient.name_en || '',
+      phone: patient.phone ?? '',
+      gender: patient.gender || 'male',
+      age: patient.age ? String(patient.age) : '',
+      address: patient.address ?? '',
+      insurance_provider_id: patient.insurance_provider_id ? String(patient.insurance_provider_id) : '',
+    })
+  }
+
+  const openWaitingScreen = () => {
+    if (! currentUser?.branch_id) return
+    window.open(`/display/${currentUser.branch_id}`, '_blank', 'noopener,noreferrer')
   }
 
   const openCatalog = (kind: CatalogKind) => {
@@ -1002,7 +1109,8 @@ export function ReceptionPage() {
             </p>
           ) : sectionItems.map(({ item, visit }) => {
             const editable = canEditVisit(visit)
-            const paid = (visit.payments?.length ?? 0) > 0
+            const due = moneyNumber(visitPatientAmount(visit) - visitPaidAmount(visit))
+            const paid = due <= 0.01
             const nurseNames = item.nurse_names ?? (item.nurse_name ? [item.nurse_name] : [])
             return (
               <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
@@ -1010,8 +1118,12 @@ export function ReceptionPage() {
                   <p className="truncate text-sm font-extrabold text-ink">{itemName(item, locale)}</p>
                   <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-muted">
                     <span className="font-mono">{visit.receipt_number}</span>
-                    <Badge tone={paid ? 'success' : 'warning'} dot>
-                      {paid ? (locale === 'ar' ? 'تم السداد' : 'Paid') : (locale === 'ar' ? 'بانتظار السداد' : 'Unpaid')}
+                    <Badge tone={visitPatientAmount(visit) <= 0.01 ? 'neutral' : paid ? 'success' : 'warning'} dot>
+                      {visitPatientAmount(visit) <= 0.01
+                        ? (locale === 'ar' ? 'بدون مبلغ' : 'No charge')
+                        : paid
+                          ? (locale === 'ar' ? 'تم السداد' : 'Paid')
+                          : (locale === 'ar' ? 'بانتظار السداد' : 'Unpaid')}
                     </Badge>
                     {item.doctor_name ? (
                       <span className="font-semibold text-ink">{locale === 'ar' ? 'الطبيب' : 'Dr'}: {item.doctor_name}</span>
@@ -1111,7 +1223,7 @@ export function ReceptionPage() {
   ]
 
   const revenueCard = (
-    <Card className="flex h-[calc(100vh-310px)] min-h-[460px] flex-col overflow-hidden rounded-2xl">
+    <Card className="flex self-start flex-col overflow-hidden rounded-2xl">
       <div className="shrink-0 border-b border-line bg-surface-muted/30 px-3 py-2.5">
         <h2 className="text-sm font-extrabold text-ink">
           {locale === 'ar' ? 'لوحة الوردية' : 'Shift dashboard'}
@@ -1120,7 +1232,7 @@ export function ReceptionPage() {
           {locale === 'ar' ? 'اختصارات سريعة' : 'Quick shortcuts'}
         </p>
       </div>
-      <div className="flex-1 space-y-2 overflow-y-auto p-3">
+      <div className="space-y-2 p-3">
         {dashboardActions.map(({ key, label, hint, icon: Icon, iconClass, onClick }) => (
           <button
             key={key}
@@ -1142,16 +1254,17 @@ export function ReceptionPage() {
   )
 
   return (
-    <div className="space-y-4">
-      <div className="sticky top-0 z-20 -mx-1 space-y-3 border-b border-line bg-surface/95 px-1 py-3 shadow-sm backdrop-blur">
+    <div className="flex h-screen flex-col overflow-hidden">
+      <div className="sticky top-0 z-20 -mx-1 shrink-0 border-b border-line bg-surface/95 px-1 py-2 shadow-sm backdrop-blur">
         <PageHeader
-        title={t('nav.reception')}
-        subtitle={locale === 'ar'
-          ? 'الأقسام ← المرضى ← الخدمات والفحوصات والأشعة، من نافذة واحدة'
-          : 'Departments → patients → services, lab tests and radiology, all from one window'}
-      />
+          compact
+          title={t('nav.reception')}
+          subtitle={locale === 'ar'
+            ? 'الأقسام ← المرضى ← الخدمات والفحوصات والأشعة، من نافذة واحدة'
+            : 'Departments → patients → services, lab tests and radiology, all from one window'}
+        />
 
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface p-3 shadow-sm">
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-surface p-2 shadow-sm">
         <div className="flex min-w-0 items-center gap-3">
           {shiftOpen ? (
             <Button
@@ -1206,11 +1319,11 @@ export function ReceptionPage() {
         </div>
       </div>
 
-      <Card className="rounded-2xl">
-        <div className="flex items-center justify-between gap-2 border-b border-line bg-surface-muted/30 px-4 py-2.5">
+      <Card className="mt-2 rounded-xl">
+        <div className="flex items-center justify-between gap-2 border-b border-line bg-surface-muted/30 px-3 py-1.5">
           <div className="flex items-center gap-2">
             <Building2 className="h-4 w-4 text-scarlet-700" />
-            <h2 className="text-sm font-extrabold text-ink">{locale === 'ar' ? 'الأقسام المفتوحة' : 'Open departments'}</h2>
+            <h2 className="text-xs font-extrabold text-ink">{locale === 'ar' ? 'الأقسام المفتوحة' : 'Open departments'}</h2>
             <Badge tone={openDepartments.length > 0 ? 'success' : 'neutral'}>{openDepartments.length}</Badge>
           </div>
           <button
@@ -1218,62 +1331,58 @@ export function ReceptionPage() {
             onClick={() => setDepartmentsModalOpen(true)}
             disabled={! shiftOpen}
             title={locale === 'ar' ? 'فتح قسم' : 'Open department'}
-            className="grid h-9 w-9 place-items-center rounded-lg bg-scarlet-800 text-white transition hover:bg-scarlet-900 disabled:cursor-not-allowed disabled:opacity-50"
+            className="grid h-7 w-7 place-items-center rounded-lg bg-scarlet-800 text-white transition hover:bg-scarlet-900 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            <Unlock className="h-4 w-4" />
+            <Unlock className="h-3.5 w-3.5" />
           </button>
         </div>
-        <div className="max-h-32 overflow-y-auto p-3">
+        <div className="hide-scrollbar flex gap-2 overflow-x-auto p-2">
           {! shiftOpen ? (
-            <div className="rounded-lg bg-surface-muted/50 px-3 py-4 text-center text-xs font-semibold text-ink-muted">
+            <div className="w-full rounded-lg bg-surface-muted/50 px-3 py-2 text-center text-[11px] font-semibold text-ink-muted">
               {locale === 'ar' ? 'افتح الوردية أولاً لعرض الأقسام.' : 'Open a shift first to show departments.'}
             </div>
           ) : openDepartments.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-line px-3 py-4 text-center text-xs font-semibold text-ink-muted">
+            <div className="w-full rounded-lg border border-dashed border-line px-3 py-2 text-center text-[11px] font-semibold text-ink-muted">
               {locale === 'ar' ? 'لا توجد أقسام مفتوحة حالياً.' : 'No departments are open right now.'}
             </div>
-          ) : (
-            <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-              {openDepartments.map((openDepartment) => {
-                const active = String(openDepartment.department_id) === selectedDepartmentId
-                const count = patientCounts.get(openDepartment.department_id)?.size ?? 0
-                return (
-                  <button
-                    key={openDepartment.id}
-                    type="button"
-                    onClick={() => selectDepartment(openDepartment.department_id)}
-                    className={`flex items-center gap-2.5 rounded-lg border px-3 py-2 text-right transition ${
-                      active ? 'border-scarlet-500 bg-scarlet-50' : 'border-line bg-surface hover:border-scarlet-200'
-                    }`}
-                  >
-                    <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-success-50 text-success-700">
-                      <Building2 className="h-4 w-4" />
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-extrabold text-ink">
-                        {locale === 'ar'
-                          ? openDepartment.name_ar || openDepartment.name_en
-                          : openDepartment.name_en || openDepartment.name_ar}
-                      </span>
-                      <span className="block truncate text-[11px] font-semibold text-ink-muted">
-                        {openDepartment.opened_by_name ?? '—'} · {date(openDepartment.opened_at)}
-                      </span>
-                    </span>
-                    <span className="rounded-md bg-scarlet-50 px-2 py-1 text-xs font-extrabold tabular-nums text-scarlet-700">
-                      {count} {locale === 'ar' ? 'مريض' : 'pts'}
-                    </span>
-                  </button>
-                )
-              })}
-            </div>
-          )}
+          ) : openDepartments.map((openDepartment) => {
+            const active = String(openDepartment.department_id) === selectedDepartmentId
+            const count = patientCounts.get(openDepartment.department_id)?.size ?? 0
+            return (
+              <button
+                key={openDepartment.id}
+                type="button"
+                onClick={() => selectDepartment(openDepartment.department_id)}
+                className={`flex min-w-[210px] shrink-0 items-center gap-2 rounded-lg border px-2.5 py-1.5 text-right transition ${
+                  active ? 'border-scarlet-500 bg-scarlet-50' : 'border-line bg-surface hover:border-scarlet-200'
+                }`}
+              >
+                <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-success-50 text-success-700">
+                  <Building2 className="h-4 w-4" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-xs font-extrabold text-ink">
+                    {locale === 'ar'
+                      ? openDepartment.name_ar || openDepartment.name_en
+                      : openDepartment.name_en || openDepartment.name_ar}
+                  </span>
+                  <span className="block truncate text-[10px] font-semibold text-ink-muted">
+                    {openDepartment.opened_by_name ?? '—'} · {date(openDepartment.opened_at)}
+                  </span>
+                </span>
+                <span className="rounded-md bg-scarlet-50 px-1.5 py-0.5 text-[10px] font-extrabold tabular-nums text-scarlet-700">
+                  {count} {locale === 'ar' ? 'مريض' : 'pts'}
+                </span>
+              </button>
+            )
+          })}
         </div>
       </Card>
       </div>
 
-      <div className="mx-auto grid w-full max-w-[1400px] items-stretch gap-4 xl:grid-cols-[minmax(280px,28%)_minmax(0,1fr)_minmax(220px,20%)]">
+      <div className="mx-auto grid min-h-0 w-full flex-1 max-w-[1400px] items-stretch gap-3 px-1 py-2 xl:grid-cols-[minmax(280px,28%)_minmax(0,1fr)_minmax(220px,20%)]">
         {! selectedDepartment ? (
-          <Card className="p-8 text-center xl:col-span-2">
+          <Card className="self-start p-8 text-center xl:col-span-2">
             <div className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-scarlet-50 text-scarlet-700">
               <UserRound className="h-5 w-5" />
             </div>
@@ -1288,7 +1397,7 @@ export function ReceptionPage() {
           </Card>
         ) : (
           <>
-            <Card className="flex h-[calc(100vh-310px)] min-h-[460px] flex-col overflow-hidden rounded-2xl">
+            <Card className="flex h-full min-h-0 flex-col overflow-hidden rounded-2xl">
             <div className="flex shrink-0 items-center justify-between gap-3 border-b border-line bg-surface-muted/40 px-4 py-3">
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
@@ -1317,13 +1426,22 @@ export function ReceptionPage() {
                 >
                   <FileBarChart className="h-4 w-4" />
                 </Button>
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  onClick={openWaitingScreen}
+                  disabled={! currentUser?.branch_id}
+                  title={locale === 'ar' ? 'شاشة الانتظار' : 'Waiting screen'}
+                >
+                  <ExternalLink className="h-4 w-4" />
+                </Button>
                 <Badge tone={selectedDepartment.is_open ? 'success' : 'neutral'} dot>
                   {selectedDepartment.is_open ? (locale === 'ar' ? 'مفتوح' : 'Open') : (locale === 'ar' ? 'مغلق' : 'Closed')}
                 </Badge>
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-3">
+            <div className="min-h-0 flex-1 overflow-y-auto p-3">
               {shiftVisitsQuery.isLoading ? (
                 <TableSkeleton rows={4} />
               ) : patientGroups.length === 0 ? (
@@ -1335,30 +1453,72 @@ export function ReceptionPage() {
                 <div className="mt-3 space-y-1.5">
                   {patientGroups.map((group) => {
                     const active = group.patient.id === selectedPatientId
+                    const visit = group.visits[0]
+                    const queueLabel = visit.queue_label
+                    const ahead = queueAheadCount(queueLabel)
+                    const next = isPatientNext(queueLabel)
                     return (
-                      <button
+                      <div
                         key={group.patient.id}
-                        type="button"
-                        onClick={() => selectPatient(group)}
-                        className={`flex w-full items-center gap-3 rounded-xl border px-3 py-3 text-right transition ${
+                        className={`relative rounded-xl border transition ${
                           active
                             ? 'border-scarlet-500 bg-scarlet-50 shadow-sm'
                             : 'border-line bg-surface hover:border-scarlet-200'
                         }`}
                       >
-                        <span className={`grid h-11 w-11 shrink-0 place-items-center rounded-xl text-sm font-extrabold ${
-                          active ? 'bg-scarlet-800 text-white' : 'bg-surface-muted text-scarlet-700'
-                        }`}>
-                          {String(group.patient.name_ar || group.patient.name_en || '?').slice(0, 1)}
-                        </span>
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate text-sm font-extrabold text-ink">{group.patient.name_ar || group.patient.name_en}</span>
-                          <span className="mt-1 block text-xs text-ink-muted">
-                            {group.patient.mrn ?? '—'} · {group.patient.phone ?? '—'}
+                        <button
+                          type="button"
+                          onClick={() => selectPatient(group)}
+                          className="flex w-full items-center gap-3 rounded-xl px-3 py-3 pe-20 text-right"
+                        >
+                          <span className={`grid h-11 w-11 shrink-0 place-items-center rounded-xl text-sm font-extrabold ${
+                            active ? 'bg-scarlet-800 text-white' : 'bg-surface-muted text-scarlet-700'
+                          }`}>
+                            {String(group.patient.name_ar || group.patient.name_en || '?').slice(0, 1)}
                           </span>
-                        </span>
-                        <Badge tone="info">{group.visits[0].queue_label}</Badge>
-                      </button>
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-sm font-extrabold text-ink">{group.patient.name_ar || group.patient.name_en}</span>
+                            <span className="mt-1 block text-xs text-ink-muted">
+                              {group.patient.mrn ?? '—'} · {group.patient.phone ?? '—'} · {locale === 'ar' ? 'عمر' : 'Age'} {group.patient.age ?? '—'}
+                            </span>
+                            <span className="mt-1 flex items-center gap-1 text-[11px] font-bold text-scarlet-700">
+                              <Ticket className="h-3.5 w-3.5" />
+                              {queueLabel}
+                              <span className="font-semibold text-ink-muted">
+                                {next
+                                  ? (locale === 'ar' ? '· الدور الآن' : '· You are next')
+                                  : ahead > 0
+                                    ? (locale === 'ar' ? `· قبلك ${ahead}` : `· ${ahead} ahead`)
+                                    : (locale === 'ar' ? '· في الانتظار' : '· Waiting')}
+                              </span>
+                            </span>
+                          </span>
+                          <Badge tone={next ? 'success' : 'info'}>{queueLabel}</Badge>
+                        </button>
+                        <div className="absolute end-2 top-2 flex items-center gap-1">
+                          {canUpdatePatient ? (
+                            <button
+                              type="button"
+                              onClick={() => openPatientEdit(group)}
+                              title={locale === 'ar' ? 'تعديل بيانات المريض' : 'Edit patient details'}
+                              className="grid h-8 w-8 place-items-center rounded-lg text-ink-muted transition hover:bg-scarlet-50 hover:text-scarlet-700"
+                            >
+                              <Pencil className="h-4 w-4" />
+                            </button>
+                          ) : null}
+                          {canCallQueue && next && visit.queue_ticket_id ? (
+                            <button
+                              type="button"
+                              onClick={() => callQueueMutation.mutate(visit)}
+                              disabled={callQueueMutation.isPending}
+                              title={locale === 'ar' ? 'نداء المريض على شاشة الانتظار' : 'Call patient on waiting screen'}
+                              className="grid h-8 w-8 place-items-center rounded-lg bg-success-50 text-success-700 transition hover:bg-success-100 disabled:opacity-50"
+                            >
+                              <Bell className="h-4 w-4" />
+                            </button>
+                          ) : null}
+                        </div>
+                      </div>
                     )
                   })}
                 </div>
@@ -1367,7 +1527,7 @@ export function ReceptionPage() {
           </Card>
 
           {selectedGroup && selectedPatientVisits[0] ? (
-            <Card className="flex h-[calc(100vh-310px)] min-h-[460px] w-full flex-col overflow-hidden rounded-2xl">
+            <Card className="flex h-full min-h-0 w-full flex-col overflow-hidden rounded-2xl">
               <div className="flex shrink-0 flex-wrap items-start justify-between gap-2 border-b border-line bg-surface-muted/30 px-4 py-3">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
@@ -1379,7 +1539,15 @@ export function ReceptionPage() {
                   </div>
                   <p className="mt-0.5 text-[11px] text-ink-muted">
                     {selectedGroup.patient.mrn ?? '—'} · {selectedGroup.patient.phone ?? '—'} · {locale === 'ar' ? 'عمر' : 'Age'} {selectedGroup.patient.age ?? '—'}
+                    {' · '}{selectedGroup.patient.gender === 'female'
+                      ? (locale === 'ar' ? 'أنثى' : 'Female')
+                      : selectedGroup.patient.gender === 'male'
+                        ? (locale === 'ar' ? 'ذكر' : 'Male')
+                        : (locale === 'ar' ? 'أخرى' : 'Other')}
                   </p>
+                  {selectedGroup.patient.address ? (
+                    <p className="mt-0.5 truncate text-[11px] text-ink-muted">{selectedGroup.patient.address}</p>
+                  ) : null}
                 </div>
                 <Button variant="ghost" size="sm" onClick={() => setSelectedPatientId(null)}>
                   <X className="h-3.5 w-3.5" />
@@ -1387,7 +1555,7 @@ export function ReceptionPage() {
                 </Button>
               </div>
 
-              <div className="flex-1 space-y-3 overflow-y-auto p-4">
+              <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
                 {renderSection('service')}
                 {renderSection('lab')}
                 {renderSection('radiology')}
@@ -1485,6 +1653,56 @@ export function ReceptionPage() {
           </Field>
           <Field label={locale === 'ar' ? 'شركة التأمين (اختياري)' : 'Insurance company (optional)'}>
             <Select value={patientForm.insurance_provider_id} onChange={(event) => setPatientForm({ ...patientForm, insurance_provider_id: event.target.value })}>
+              <option value="">{locale === 'ar' ? 'بدون تأمين' : 'No insurance'}</option>
+              {providers.map((provider) => <option key={provider.id} value={provider.id}>{provider.name}</option>)}
+            </Select>
+          </Field>
+        </form>
+      </Modal>
+
+      <Modal
+        open={editingPatientId !== null}
+        onClose={() => setEditingPatientId(null)}
+        title={locale === 'ar' ? 'تعديل بيانات المريض' : 'Edit patient details'}
+        description={selectedDepartment?.name}
+        size="lg"
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setEditingPatientId(null)}>
+              {locale === 'ar' ? 'إلغاء' : 'Cancel'}
+            </Button>
+            <Button type="submit" form="edit-patient-form" loading={updatePatientMutation.isPending}>
+              <Check className="h-4 w-4" />
+              {locale === 'ar' ? 'حفظ التعديلات' : 'Save changes'}
+            </Button>
+          </>
+        }
+      >
+        <form id="edit-patient-form" onSubmit={(event) => {
+          event.preventDefault()
+          updatePatientMutation.mutate()
+        }} className="grid gap-3 sm:grid-cols-2">
+          <Field label={locale === 'ar' ? 'اسم المريض' : 'Patient name'} required>
+            <Input value={editPatientForm.name} onChange={(event) => setEditPatientForm({ ...editPatientForm, name: event.target.value })} required />
+          </Field>
+          <Field label={locale === 'ar' ? 'رقم الهاتف' : 'Phone'} required>
+            <Input value={editPatientForm.phone} onChange={(event) => setEditPatientForm({ ...editPatientForm, phone: event.target.value })} required />
+          </Field>
+          <Field label={locale === 'ar' ? 'النوع' : 'Gender'} required>
+            <Select value={editPatientForm.gender} onChange={(event) => setEditPatientForm({ ...editPatientForm, gender: event.target.value })} required>
+              <option value="male">{locale === 'ar' ? 'ذكر' : 'Male'}</option>
+              <option value="female">{locale === 'ar' ? 'أنثى' : 'Female'}</option>
+              <option value="other">{locale === 'ar' ? 'أخرى' : 'Other'}</option>
+            </Select>
+          </Field>
+          <Field label={locale === 'ar' ? 'العمر' : 'Age'} required>
+            <Input type="number" min={0} max={120} value={editPatientForm.age} onChange={(event) => setEditPatientForm({ ...editPatientForm, age: event.target.value })} required />
+          </Field>
+          <Field label={locale === 'ar' ? 'العنوان' : 'Address'} required>
+            <Input value={editPatientForm.address} onChange={(event) => setEditPatientForm({ ...editPatientForm, address: event.target.value })} required />
+          </Field>
+          <Field label={locale === 'ar' ? 'شركة التأمين (اختياري)' : 'Insurance company (optional)'}>
+            <Select value={editPatientForm.insurance_provider_id} onChange={(event) => setEditPatientForm({ ...editPatientForm, insurance_provider_id: event.target.value })}>
               <option value="">{locale === 'ar' ? 'بدون تأمين' : 'No insurance'}</option>
               {providers.map((provider) => <option key={provider.id} value={provider.id}>{provider.name}</option>)}
             </Select>

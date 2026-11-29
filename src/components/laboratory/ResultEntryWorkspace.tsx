@@ -37,7 +37,7 @@ import { Modal } from '@/components/ui/Modal'
 import { api, parseApiError } from '@/lib/api'
 import { useCurrentUser, usePermission } from '@/hooks/useMeta'
 import { useLocale } from '@/hooks/useLocale'
-import { formatDate, formatDateTime, patientDisplayName } from '@/lib/format'
+import { formatDateTime, patientDisplayName } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import type {
   ApiEnvelope,
@@ -218,14 +218,20 @@ function emptyDraft(): ItemDraft {
 }
 
 function draftFromItem(item: LabOrderItem): ItemDraft {
+  const existingValues = new Map(
+    (item.values ?? []).map((value) => [value.lab_test_parameter_id, value.value ?? '']),
+  )
   return {
     values: Object.fromEntries(
-      (item.values ?? []).map((value) => [value.lab_test_parameter_id, value.value ?? '']),
+      (item.test?.parameters ?? []).map((parameter) => [
+        parameter.id,
+        existingValues.get(parameter.id) ?? parameter.default_value ?? '',
+      ]),
     ),
     flags: Object.fromEntries(
       (item.values ?? []).map((value) => [value.lab_test_parameter_id, value.flag ?? '']),
     ),
-    resultValue: item.result_value ?? '',
+    resultValue: item.result_value ?? item.test?.default_value ?? '',
     resultFlag: item.flag ?? '',
     notes: item.notes ?? '',
     deviceValues: [],
@@ -831,27 +837,16 @@ ${sections}
               </div>
             </div>
 
-            <div className="grid gap-2.5 p-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid gap-2.5 p-4 sm:grid-cols-2 lg:grid-cols-3">
+              <InfoTile label="رقم المريض" value={selectedOrder.patient?.mrn} dir="ltr" />
               <InfoTile label="الهاتف" value={selectedOrder.patient?.phone} dir="ltr" />
-              <InfoTile label="رقم الهوية" value={selectedOrder.patient?.national_id} dir="ltr" />
               <InfoTile
                 label="الجنس"
                 value={selectedOrder.patient?.gender === 'female' ? 'أنثى' : selectedOrder.patient?.gender === 'male' ? 'ذكر' : null}
               />
-              <InfoTile
-                label="تاريخ الميلاد"
-                value={selectedOrder.patient?.date_of_birth ? formatDate(selectedOrder.patient.date_of_birth, locale) : null}
-              />
-              <InfoTile
-                label="فرع التسجيل"
-                value={nameOfBranch(locale, selectedOrder.registration_branch?.name_ar, selectedOrder.registration_branch?.name_en)}
-              />
-              <InfoTile label="وقت الطلب" value={formatDateTime(selectedOrder.ordered_at, locale)} />
+              <InfoTile label="العمر" value={selectedOrder.patient?.age !== null && selectedOrder.patient?.age !== undefined ? String(selectedOrder.patient.age) : null} />
+              <InfoTile label="العنوان" value={selectedOrder.patient?.address} />
               <InfoTile label="التأمين" value={insuranceLabel} />
-              <InfoTile
-                label="الفرع"
-                value={nameOfBranch(locale, selectedOrder.branch?.name_ar, selectedOrder.branch?.name_en)}
-              />
             </div>
           </section>
 

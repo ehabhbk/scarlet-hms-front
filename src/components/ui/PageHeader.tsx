@@ -7,20 +7,26 @@ export function PageHeader({
   subtitle,
   actions,
   eyebrow,
+  compact = false,
 }: {
   title: string
   subtitle?: string
   actions?: ReactNode
   eyebrow?: string
+  compact?: boolean
 }) {
   return (
-    <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+    <div className={compact
+      ? 'flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between'
+      : 'mb-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between'}>
       <div className="min-w-0">
         {eyebrow ? (
           <p className="mb-1 text-xs font-bold uppercase tracking-wider text-scarlet-700">{eyebrow}</p>
         ) : null}
-        <h1 className="text-2xl font-extrabold tracking-tight text-ink sm:text-3xl">{title}</h1>
-        {subtitle ? <p className="mt-1 max-w-2xl text-sm text-ink-muted">{subtitle}</p> : null}
+        <h1 className={compact
+          ? 'text-lg font-extrabold tracking-tight text-ink sm:text-xl'
+          : 'text-2xl font-extrabold tracking-tight text-ink sm:text-3xl'}>{title}</h1>
+        {subtitle ? <p className={compact ? 'text-[11px] text-ink-muted' : 'mt-1 max-w-2xl text-sm text-ink-muted'}>{subtitle}</p> : null}
       </div>
       {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
     </div>
