@@ -5,7 +5,10 @@ import { useTranslation } from 'react-i18next'
 import {
   Banknote,
   Building2,
+  CalendarDays,
   Check,
+  CircleDollarSign,
+  CreditCard,
   FileBarChart,
   FlaskConical,
   Lock,
@@ -14,12 +17,14 @@ import {
   Play,
   Plus,
   Printer,
+  Receipt,
   ScanLine,
   Search,
   Square,
   Stethoscope,
   Ticket,
   Trash2,
+  TrendingUp,
   Users,
   Wallet,
   Unlock,
@@ -1266,10 +1271,9 @@ export function ReceptionPage() {
       </Card>
       </div>
 
-      {! selectedDepartment ? (
-        <div className="mx-auto grid w-full max-w-[1400px] gap-4">
-          {revenueCard}
-          <Card className="p-8 text-center">
+      <div className="mx-auto grid w-full max-w-[1400px] items-stretch gap-4 xl:grid-cols-[minmax(280px,28%)_minmax(0,1fr)_minmax(220px,20%)]">
+        {! selectedDepartment ? (
+          <Card className="p-8 text-center xl:col-span-2">
             <div className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-scarlet-50 text-scarlet-700">
               <UserRound className="h-5 w-5" />
             </div>
@@ -1282,10 +1286,9 @@ export function ReceptionPage() {
                 : 'Choose a department from the card above, or open the departments window to activate a new one.'}
             </p>
           </Card>
-        </div>
-      ) : (
-        <div className="mx-auto grid w-full max-w-[1400px] items-stretch gap-4 xl:grid-cols-[minmax(280px,28%)_minmax(0,1fr)_minmax(220px,20%)]">
-          <Card className="flex h-[calc(100vh-310px)] min-h-[460px] flex-col overflow-hidden rounded-2xl">
+        ) : (
+          <>
+            <Card className="flex h-[calc(100vh-310px)] min-h-[460px] flex-col overflow-hidden rounded-2xl">
             <div className="flex shrink-0 items-center justify-between gap-3 border-b border-line bg-surface-muted/40 px-4 py-3">
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
@@ -1437,9 +1440,10 @@ export function ReceptionPage() {
                 : 'Choose a patient from the list to show services, lab tests and radiology.'}
             </Card>
           )}
-          {revenueCard}
-        </div>
-      )}
+          </>
+        )}
+        {revenueCard}
+      </div>
 
       <Modal
         open={patientFormOpen}
@@ -2127,46 +2131,171 @@ export function ReceptionPage() {
         open={cashModalOpen}
         onClose={() => setCashModalOpen(false)}
         title={locale === 'ar' ? 'إيرادات الوردية' : 'Shift revenue'}
-        footer={<Button variant="outline" onClick={() => setCashModalOpen(false)}>{locale === 'ar' ? 'إغلاق' : 'Close'}</Button>}
+        description={`${shiftNumber} · ${currentUser?.name ?? '—'}`}
+        size="2xl"
+        footer={
+          <Button variant="outline" onClick={() => setCashModalOpen(false)}>
+            <X className="h-4 w-4" />
+            {locale === 'ar' ? 'إغلاق' : 'Close'}
+          </Button>
+        }
       >
-        <div className="space-y-3">
-          <div className="rounded-xl bg-success-50 p-4 text-center">
-            <p className="text-xs font-bold text-success-800">
-              {locale === 'ar' ? 'إجمالي إيرادات المستخدم في الوردية' : 'User revenue in this shift'}
-            </p>
-            <p className="mt-1 text-2xl font-extrabold tabular-nums text-success-800">{money(userCollected)}</p>
-            <p className="mt-1 text-[11px] text-success-700">
-              {currentUser?.name ?? '—'} · {userReceipts} {locale === 'ar' ? 'إيصال' : 'receipts'} · {shiftNumber}
-            </p>
-          </div>
-
-          <div className="overflow-hidden rounded-xl border border-line">
-            <div className="border-b border-line bg-surface-muted/40 px-3 py-2 text-xs font-extrabold text-ink">
-              {locale === 'ar' ? 'إيرادات طرق الدفع' : 'Revenue by payment method'}
-            </div>
-            {methodRevenue.length === 0 ? (
-              <p className="px-3 py-5 text-center text-xs text-ink-muted">
-                {locale === 'ar' ? 'لا توجد تحصيلات بعد.' : 'No collections yet.'}
-              </p>
-            ) : methodRevenue.map((row) => (
-              <div key={`${row.code}-${row.id ?? 'none'}`} className="flex items-center justify-between gap-3 border-b border-line px-3 py-2 text-xs last:border-0">
-                <span className="min-w-0 truncate font-semibold text-ink">
-                  {locale === 'ar' ? row.name_ar : row.name_en || row.name_ar}
-                  <span className="ms-2 text-[10px] font-normal text-ink-muted">{row.count}</span>
+        <div className="space-y-4">
+          <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-scarlet-950 via-scarlet-800 to-scarlet-700 p-5 text-white shadow-lg">
+            <div className="pointer-events-none absolute -left-10 -top-12 h-40 w-40 rounded-full bg-white/10 blur-3xl" />
+            <div className="pointer-events-none absolute -bottom-16 -right-10 h-48 w-48 rounded-full bg-white/5 blur-3xl" />
+            <div className="relative flex flex-wrap items-center justify-between gap-5">
+              <div className="flex items-center gap-4">
+                <span className="grid h-16 w-16 shrink-0 place-items-center rounded-2xl bg-white/15 ring-1 ring-white/20">
+                  <Banknote className="h-8 w-8" />
                 </span>
-                <b className="shrink-0 tabular-nums text-scarlet-800">{money(Number(row.amount))}</b>
+                <div>
+                  <p className="text-xs font-bold text-white/70">
+                    {locale === 'ar' ? 'إجمالي إيرادات المستخدم في الوردية' : 'User revenue in this shift'}
+                  </p>
+                  <p className="mt-1 text-3xl font-black tabular-nums sm:text-4xl">{money(userCollected)}</p>
+                </div>
               </div>
-            ))}
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-2 rounded-xl bg-white/10 px-3 py-2 text-xs font-bold ring-1 ring-white/15">
+                  <UserRound className="h-4 w-4" />
+                  {currentUser?.name ?? '—'}
+                </span>
+                <span className="inline-flex items-center gap-2 rounded-xl bg-white/10 px-3 py-2 text-xs font-bold ring-1 ring-white/15">
+                  <CalendarDays className="h-4 w-4" />
+                  {shift?.shift?.shift_date ?? '—'}
+                </span>
+                <span className="inline-flex items-center gap-2 rounded-xl bg-white/10 px-3 py-2 text-xs font-bold ring-1 ring-white/15">
+                  <Ticket className="h-4 w-4" />
+                  {shiftNumber}
+                </span>
+              </div>
+            </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-2 text-xs">
-            <div className="rounded-lg border border-line p-2.5">
-              <p className="text-ink-muted">{locale === 'ar' ? 'إجمالي التحصيل' : 'Total collected'}</p>
-              <b className="mt-0.5 block text-ink">{money(Number(shiftTotals?.collected ?? 0))}</b>
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="rounded-2xl border border-line bg-surface p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="grid h-9 w-9 place-items-center rounded-xl bg-success-50 text-success-700"><TrendingUp className="h-4 w-4" /></span>
+                <Badge tone="success">{locale === 'ar' ? 'وردية' : 'Shift'}</Badge>
+              </div>
+              <p className="mt-2 text-[11px] font-semibold text-ink-muted">{locale === 'ar' ? 'إجمالي التحصيل' : 'Total collected'}</p>
+              <p className="mt-0.5 text-lg font-extrabold tabular-nums text-ink">{money(Number(shiftTotals?.collected ?? 0))}</p>
             </div>
-            <div className="rounded-lg border border-line p-2.5">
-              <p className="text-ink-muted">{locale === 'ar' ? 'الرصيد المتوقع' : 'Expected cash'}</p>
-              <b className="mt-0.5 block text-ink">{money(Number(shiftTotals?.expected_cash ?? 0))}</b>
+            <div className="rounded-2xl border border-line bg-surface p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="grid h-9 w-9 place-items-center rounded-xl bg-info-50 text-info-700"><CircleDollarSign className="h-4 w-4" /></span>
+                <Badge tone="info">{locale === 'ar' ? 'متوقع' : 'Expected'}</Badge>
+              </div>
+              <p className="mt-2 text-[11px] font-semibold text-ink-muted">{locale === 'ar' ? 'الرصيد المتوقع' : 'Expected cash'}</p>
+              <p className="mt-0.5 text-lg font-extrabold tabular-nums text-ink">{money(Number(shiftTotals?.expected_cash ?? 0))}</p>
+            </div>
+            <div className="rounded-2xl border border-line bg-surface p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="grid h-9 w-9 place-items-center rounded-xl bg-warning-50 text-warning-800"><Receipt className="h-4 w-4" /></span>
+                <Badge tone="warning">{locale === 'ar' ? 'إيصالات' : 'Receipts'}</Badge>
+              </div>
+              <p className="mt-2 text-[11px] font-semibold text-ink-muted">{locale === 'ar' ? 'إيصالات المستخدم' : 'User receipts'}</p>
+              <p className="mt-0.5 text-lg font-extrabold tabular-nums text-ink">{userReceipts}</p>
+            </div>
+            <div className="rounded-2xl border border-line bg-surface p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="grid h-9 w-9 place-items-center rounded-xl bg-scarlet-50 text-scarlet-700"><CreditCard className="h-4 w-4" /></span>
+                <Badge tone="neutral">{locale === 'ar' ? 'طرق' : 'Methods'}</Badge>
+              </div>
+              <p className="mt-2 text-[11px] font-semibold text-ink-muted">{locale === 'ar' ? 'طرق الدفع المستخدمة' : 'Payment methods used'}</p>
+              <p className="mt-0.5 text-lg font-extrabold tabular-nums text-ink">{methodRevenue.length}</p>
+            </div>
+          </div>
+
+          <div className="grid gap-3 lg:grid-cols-2">
+            <div className="overflow-hidden rounded-2xl border border-line bg-surface">
+              <div className="flex items-center gap-2 border-b border-line bg-surface-muted/40 px-4 py-3">
+                <span className="grid h-8 w-8 place-items-center rounded-lg bg-success-50 text-success-700"><Wallet className="h-4 w-4" /></span>
+                <div>
+                  <h3 className="text-sm font-extrabold text-ink">{locale === 'ar' ? 'إيرادات طرق الدفع' : 'Revenue by payment method'}</h3>
+                  <p className="text-[11px] text-ink-muted">{locale === 'ar' ? 'تفصيل التحصيل لكل طريقة' : 'Collection breakdown per method'}</p>
+                </div>
+              </div>
+              <div className="divide-y divide-line">
+                {methodRevenue.length === 0 ? (
+                  <div className="px-4 py-8 text-center">
+                    <Wallet className="mx-auto h-7 w-7 text-ink-subtle" />
+                    <p className="mt-2 text-xs font-semibold text-ink-muted">
+                      {locale === 'ar' ? 'لا توجد تحصيلات بعد.' : 'No collections yet.'}
+                    </p>
+                  </div>
+                ) : methodRevenue.map((row) => {
+                  const MethodIcon = row.code === 'cash' ? Banknote : row.code === 'bank' || row.code === 'card' ? CreditCard : Wallet
+                  const percent = userCollected > 0
+                    ? Math.min(100, Math.round((Number(row.amount) / userCollected) * 100))
+                    : 0
+                  return (
+                    <div key={`${row.code}-${row.id ?? 'none'}`} className="px-4 py-3">
+                      <div className="flex items-center gap-3">
+                        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-surface-muted text-scarlet-700">
+                          <MethodIcon className="h-4 w-4" />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-xs font-extrabold text-ink">
+                            {locale === 'ar' ? row.name_ar : row.name_en || row.name_ar}
+                          </p>
+                          <p className="mt-0.5 text-[10px] text-ink-muted">
+                            {row.count} {locale === 'ar' ? 'إيصال' : 'receipts'} · {percent}%
+                          </p>
+                        </div>
+                        <b className="shrink-0 text-sm tabular-nums text-scarlet-800">{money(Number(row.amount))}</b>
+                      </div>
+                      <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-surface-muted">
+                        <div className="h-full rounded-full bg-success-600" style={{ width: `${percent}%` }} />
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              <div className="overflow-hidden rounded-2xl border border-line bg-surface">
+                <div className="flex items-center gap-2 border-b border-line bg-surface-muted/40 px-4 py-3">
+                  <span className="grid h-8 w-8 place-items-center rounded-lg bg-scarlet-50 text-scarlet-700"><Building2 className="h-4 w-4" /></span>
+                  <h3 className="text-sm font-extrabold text-ink">{locale === 'ar' ? 'الإيرادات حسب القسم' : 'Revenue by department'}</h3>
+                </div>
+                <div className="divide-y divide-line">
+                  {(shiftTotals?.by_department ?? []).length === 0 ? (
+                    <p className="px-4 py-6 text-center text-xs text-ink-muted">{locale === 'ar' ? 'لا توجد بيانات.' : 'No data.'}</p>
+                  ) : (shiftTotals?.by_department ?? []).map((row) => (
+                    <div key={row.id ?? 'none'} className="flex items-center justify-between gap-3 px-4 py-2.5">
+                      <span className="flex min-w-0 items-center gap-2 text-xs font-semibold text-ink">
+                        <Building2 className="h-3.5 w-3.5 shrink-0 text-ink-subtle" />
+                        <span className="truncate">{locale === 'ar' ? row.name_ar : row.name_en || row.name_ar}</span>
+                      </span>
+                      <b className="shrink-0 tabular-nums text-ink">{money(Number(row.amount))}</b>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-line bg-surface p-4">
+                <div className="flex items-center gap-2">
+                  <span className="grid h-8 w-8 place-items-center rounded-lg bg-surface-muted text-scarlet-700"><CircleDollarSign className="h-4 w-4" /></span>
+                  <h3 className="text-sm font-extrabold text-ink">{locale === 'ar' ? 'ملخص الوردية' : 'Shift summary'}</h3>
+                </div>
+                <div className="mt-3 space-y-2 text-xs">
+                  <div className="flex items-center justify-between gap-3 rounded-lg bg-surface-muted/40 px-3 py-2">
+                    <span className="flex items-center gap-2 text-ink-muted"><Banknote className="h-3.5 w-3.5" />{locale === 'ar' ? 'الإجمالي قبل الخصم' : 'Gross'}</span>
+                    <b className="tabular-nums text-ink">{money(Number(shiftTotals?.gross ?? 0))}</b>
+                  </div>
+                  <div className="flex items-center justify-between gap-3 rounded-lg bg-surface-muted/40 px-3 py-2">
+                    <span className="flex items-center gap-2 text-ink-muted"><Percent className="h-3.5 w-3.5" />{locale === 'ar' ? 'الخصم' : 'Discount'}</span>
+                    <b className="tabular-nums text-danger-600">{money(Number(shiftTotals?.discount ?? 0))}</b>
+                  </div>
+                  <div className="flex items-center justify-between gap-3 rounded-lg bg-success-50 px-3 py-2">
+                    <span className="flex items-center gap-2 font-bold text-success-800"><TrendingUp className="h-3.5 w-3.5" />{locale === 'ar' ? 'الصافي' : 'Net'}</span>
+                    <b className="tabular-nums text-success-800">{money(netIncome)}</b>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </div>
