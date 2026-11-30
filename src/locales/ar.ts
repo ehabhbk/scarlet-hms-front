@@ -96,6 +96,7 @@ export const ar = {
     labResults: 'نتائج المختبر',
     radiologyResults: 'نتائج الأشعة والموجات',
     generalSettings: 'الإعدادات العامة',
+    departmentSettings: 'إعدادات الأقسام',
     reception: 'الاستقبال',
     services: 'الخدمات',
     labTestsSettings: 'إعدادات الفحوصات',
@@ -140,6 +141,7 @@ export const ar = {
   },
   settingsNav: {
     generalDesc: 'بيانات المستشفى والطابور والمالية والأمان',
+    departmentsDesc: 'الأقسام والعيادات، إضافة وتعديل وحذف',
     servicesDesc: 'كتالوج الخدمات والأسعار',
     labTestsDesc: 'الفحوصات، الأسعار، البراميترات، الوحدات والمدى الطبيعي',
     labDevicesDesc: 'تسجيل أجهزة المختبر وربطها بالفحوصات',

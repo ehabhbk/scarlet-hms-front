@@ -383,7 +383,8 @@ export function ResultEntryWorkspace() {
     },
   })
 
-  const orders = worklistQuery.data ?? []
+  // Newest sample first in the sample rail.
+  const orders = [...(worklistQuery.data ?? [])].sort((a, b) => b.id - a.id)
   const selectedOrder = orders.find((order) => order.id === selectedOrderId) ?? orders[0] ?? null
   const items = selectedOrder?.items ?? []
   const selectedItem = items.find((item) => item.id === itemId) ?? items[0] ?? null

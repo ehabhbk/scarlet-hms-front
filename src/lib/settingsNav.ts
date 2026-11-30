@@ -1,8 +1,9 @@
 import type { LucideIcon } from 'lucide-react'
-import { Cpu, FlaskConical, ScanLine, Settings2, Stethoscope, UserCog } from 'lucide-react'
+import { Building2, Cpu, FlaskConical, ScanLine, Settings2, Stethoscope, UserCog } from 'lucide-react'
 
 export type SettingsSection =
   | 'general'
+  | 'departments'
   | 'services'
   | 'labTests'
   | 'labDevices'
@@ -30,6 +31,15 @@ export const settingsSections: SettingsNavItem[] = [
     descriptionKey: 'settingsNav.generalDesc',
     icon: Settings2,
     to: '/settings?section=general',
+  },
+  {
+    id: 'departments',
+    label: 'إعدادات الأقسام',
+    labelKey: 'nav.departmentSettings',
+    description: 'الأقسام والعيادات، إضافة وتعديل وحذف',
+    descriptionKey: 'settingsNav.departmentsDesc',
+    icon: Building2,
+    to: '/settings?section=departments',
   },
   {
     id: 'services',

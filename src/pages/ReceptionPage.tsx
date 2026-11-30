@@ -3026,6 +3026,9 @@ export function ReceptionPage() {
                         <Stethoscope className="h-3.5 w-3.5 shrink-0 text-scarlet-700" />
                         <span className="truncate">{row.name}</span>
                         <span className="text-[10px] font-normal text-ink-muted">{row.count}</span>
+                        {row.salary_account?.code ? (
+                          <span className="text-[10px] font-normal text-ink-subtle">({row.salary_account.code})</span>
+                        ) : null}
                       </span>
                       <b className="shrink-0 tabular-nums text-ink">{money(Number(row.amount))}</b>
                     </div>
@@ -3039,6 +3042,9 @@ export function ReceptionPage() {
                         <Users className="h-3.5 w-3.5 shrink-0 text-success-700" />
                         <span className="truncate">{row.name}</span>
                         <span className="text-[10px] font-normal text-ink-muted">{row.count}</span>
+                        {row.salary_account?.code ? (
+                          <span className="text-[10px] font-normal text-ink-subtle">({row.salary_account.code})</span>
+                        ) : null}
                       </span>
                       <b className="shrink-0 tabular-nums text-ink">{money(Number(row.amount))}</b>
                     </div>

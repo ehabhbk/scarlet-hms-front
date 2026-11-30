@@ -83,6 +83,11 @@ export interface User {
   locale: Locale
   theme: Theme
   job_title?: string | null
+  staff_type?: 'doctor' | 'nurse' | null
+  specialty?: string | null
+  salary_mode?: 'none' | 'fixed' | 'monthly' | null
+  salary_account_id?: number | null
+  salary_account?: Pick<Account, 'id' | 'code' | 'name_ar' | 'name_en'> | null
   avatar_path?: string | null
   is_active: boolean
   last_login_at?: string | null
@@ -397,6 +402,11 @@ export interface MetaBootstrap {
     id: number
     name: string
     job_title?: string | null
+    staff_type?: 'doctor' | 'nurse' | null
+    specialty?: string | null
+    salary_mode?: 'none' | 'fixed' | 'monthly' | null
+    salary_account_id?: number | null
+    salary_account?: Pick<Account, 'id' | 'code' | 'name_ar' | 'name_en'> | null
     branch_id?: number | null
     department_id?: number | null
     branch?: Pick<Branch, 'id' | 'name_ar' | 'name_en'> | null
@@ -1059,6 +1069,11 @@ export interface ReceptionStaffMember {
   name: string
   username: string
   job_title?: string | null
+  staff_type?: 'doctor' | 'nurse' | null
+  specialty?: string | null
+  salary_mode?: 'none' | 'fixed' | 'monthly' | null
+  salary_account_id?: number | null
+  salary_account?: Pick<Account, 'id' | 'code' | 'name_ar' | 'name_en'> | null
   department_id?: number | null
   department?: Pick<Department, 'id' | 'name_ar' | 'name_en'> | null
   roles: Array<Pick<Role, 'id' | 'name' | 'name_ar' | 'name_en'>>
@@ -1081,7 +1096,18 @@ export interface ReceptionShiftTotals {
   by_user: Array<{ id: number | null; name: string; username: string; amount: number; count: number }>
   by_department: Array<{ id: number | null; name_ar: string; name_en?: string | null; amount: number; count: number }>
   by_insurance_provider: Array<{ id: number; name: string; amount: number; count: number }>
-  by_staff: Array<{ id: number; name: string; role: 'doctor' | 'nurse'; amount: number; count: number }>
+  by_staff: Array<{
+    id: number
+    name: string
+    role: 'doctor' | 'nurse'
+    staff_type?: 'doctor' | 'nurse' | null
+    specialty?: string | null
+    salary_mode?: 'none' | 'fixed' | 'monthly' | null
+    salary_account_id?: number | null
+    salary_account?: Pick<Account, 'id' | 'code' | 'name_ar' | 'name_en'> | null
+    amount: number
+    count: number
+  }>
 }
 
 export interface ReceptionShiftSummary {
@@ -1178,10 +1204,17 @@ export interface Employee {
   user_id?: number | null
   employee_number: string
   name: string
+  staff_type?: 'doctor' | 'nurse' | null
+  specialty?: string | null
   department?: string | null
+  department_id?: number | null
+  employee_department?: Pick<Department, 'id' | 'code' | 'name_ar' | 'name_en'> | null
   job_title?: string | null
   basic_salary: number
   commission_percent: number
+  salary_mode?: 'none' | 'fixed' | 'monthly' | null
+  salary_account_id?: number | null
+  salary_account?: Pick<Account, 'id' | 'code' | 'name_ar' | 'name_en'> | null
   hired_on?: string | null
   status: string
 }

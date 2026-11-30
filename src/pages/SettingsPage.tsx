@@ -2,6 +2,7 @@ import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router-dom'
 import { PageHeader } from '@/components/ui/PageHeader'
 import { GeneralSettings } from '@/components/settings/GeneralSettings'
+import { DepartmentsSettings } from '@/components/settings/DepartmentsSettings'
 import { ServicesSettings } from '@/components/settings/ServicesSettings'
 import { LabTestsSettings } from '@/components/settings/LabTestsSettings'
 import { LabDevicesSettings } from '@/components/settings/LabDevicesSettings'
@@ -27,6 +28,7 @@ export function SettingsPage() {
         </div>
 
         {section === 'general' && <GeneralSettings />}
+        {section === 'departments' && <DepartmentsSettings />}
         {section === 'services' && <ServicesSettings />}
         {section === 'labTests' && <LabTestsSettings />}
         {section === 'labDevices' && <LabDevicesSettings />}

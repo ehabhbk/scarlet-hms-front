@@ -98,6 +98,7 @@ export const en: Translation = {
     labResults: 'Laboratory results',
     radiologyResults: 'Radiology & ultrasound results',
     generalSettings: 'General settings',
+    departmentSettings: 'Department settings',
     reception: 'Reception',
     services: 'Services',
     labTestsSettings: 'Lab test settings',
@@ -142,6 +143,7 @@ export const en: Translation = {
   },
   settingsNav: {
     generalDesc: 'Hospital details, queue, finance and security',
+    departmentsDesc: 'Departments and clinics — create, edit and delete',
     servicesDesc: 'Service catalogue and pricing',
     labTestsDesc: 'Tests, prices, parameters, units and reference ranges',
     labDevicesDesc: 'Register lab devices and map them to tests',
