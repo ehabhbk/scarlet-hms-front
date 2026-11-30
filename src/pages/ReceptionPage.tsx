@@ -87,6 +87,7 @@ type DraftItem = {
   id: number
   name: string
   price: number
+  is_price_variable?: boolean
 }
 
 type PatientGroup = {
@@ -210,6 +211,7 @@ export function ReceptionPage() {
   const [departmentsModalOpen, setDepartmentsModalOpen] = useState(false)
   const [defaultDoctorDepartment, setDefaultDoctorDepartment] = useState<ReceptionShiftSummary['open_departments'][number] | null>(null)
   const [defaultDoctorId, setDefaultDoctorId] = useState('')
+  const [defaultNurseId, setDefaultNurseId] = useState('')
   const [departmentDoctorSelections, setDepartmentDoctorSelections] = useState<Record<number, string>>({})
   const [selectedDepartmentId, setSelectedDepartmentId] = useState('')
   const [patientFormOpen, setPatientFormOpen] = useState(false)
@@ -225,6 +227,8 @@ export function ReceptionPage() {
   const [serviceIds, setServiceIds] = useState<number[]>([])
   const [labIds, setLabIds] = useState<number[]>([])
   const [studyIds, setStudyIds] = useState<number[]>([])
+  const [draftQuantities, setDraftQuantities] = useState<Record<string, number>>({})
+  const [draftPrices, setDraftPrices] = useState<Record<string, number>>({})
   const [addSearch, setAddSearch] = useState('')
 
   const [paymentRows, setPaymentRows] = useState<PaymentRow[]>([newPaymentRow()])
@@ -569,6 +573,7 @@ export function ReceptionPage() {
         id: service.id,
         name: itemName(service, locale),
         price: Number(service.price),
+        is_price_variable: Boolean(service.is_price_variable),
       })
     }
     for (const test of labTests) {
@@ -594,7 +599,11 @@ export function ReceptionPage() {
     return result
   }, [services, labTests, studies, serviceIds, labIds, studyIds, locale])
 
-  const draftGross = moneyNumber(draftItems.reduce((sum, item) => sum + item.price, 0))
+  const draftGross = moneyNumber(draftItems.reduce((sum, item) => {
+    const quantity = draftQuantities[item.key] ?? 1
+    const price = item.is_price_variable ? (draftPrices[item.key] ?? item.price) : item.price
+    return sum + price * quantity
+  }, 0))
   const paymentTarget = actionTarget ? moneyNumber(Number(actionTarget.visit.patient_amount ?? actionTarget.visit.amount ?? 0)) : 0
   const resolvedPaymentRows = resolvedPaymentRowsFn(paymentRows, paymentTarget)
   const paidTotal = moneyNumber(resolvedPaymentRows.reduce((sum, row) => sum + (Number(row.amount) || 0), 0))
@@ -634,6 +643,8 @@ export function ReceptionPage() {
     setLabIds([])
     setStudyIds([])
     setAddSearch('')
+    setDraftQuantities({})
+    setDraftPrices({})
   }
 
   const resetPaymentDraft = () => {
@@ -809,9 +820,10 @@ export function ReceptionPage() {
   })
 
   const defaultDoctorMutation = useMutation({
-    mutationFn: async ({ departmentId, doctorId }: { departmentId: number; doctorId: string }) => {
+    mutationFn: async ({ departmentId, doctorId, nurseId }: { departmentId: number; doctorId: string; nurseId: string }) => {
       const { data } = await api.patch<ApiEnvelope<unknown>>(`/reception/departments/${departmentId}/default-doctor`, {
         doctor_id: doctorId ? Number(doctorId) : null,
+        nurse_id: nurseId ? Number(nurseId) : null,
       })
       return data
     },
@@ -880,6 +892,12 @@ export function ReceptionPage() {
           lab_test_ids: labIds,
           radiology_study_ids: studyIds,
           assign_only: true,
+          quantities: draftItems.map((item) => ({
+            type: item.type,
+            id: item.id,
+            quantity: draftQuantities[item.key] ?? 1,
+            price: item.is_price_variable ? (draftPrices[item.key] ?? item.price) : undefined,
+          })),
         },
       )
       return data.data
@@ -1666,7 +1684,30 @@ export function ReceptionPage() {
                  onClick={(event) => {
                    event.stopPropagation()
                    setDefaultDoctorDepartment(openDepartment)
-                   setDefaultDoctorId(String(openDepartment.doctor_id ?? ''))
+                   const deptDoctors = allDepartmentDoctors.filter((member) =>
+                     member.department_id === openDepartment.department_id &&
+                     member.roles.some((role) => role.name !== 'nurse'),
+                   )
+                   const deptNurses = allDepartmentDoctors.filter((member) =>
+                     member.department_id === openDepartment.department_id &&
+                     member.roles.some((role) => role.name === 'nurse'),
+                   )
+                   const onlineDoctors = deptDoctors.filter((member) => member.is_online)
+                   const onlineNurses = deptNurses.filter((member) => member.is_online)
+                   setDefaultDoctorId(
+                     openDepartment.doctor_id
+                       ? String(openDepartment.doctor_id)
+                       : onlineDoctors.length === 1
+                         ? String(onlineDoctors[0].id)
+                         : '',
+                   )
+                   setDefaultNurseId(
+                     openDepartment.nurse_id
+                       ? String(openDepartment.nurse_id)
+                       : onlineNurses.length === 1
+                         ? String(onlineNurses[0].id)
+                         : '',
+                   )
                  }}
                  className="absolute -top-1 -left-1 grid h-6 w-6 place-items-center rounded-full bg-white text-scarlet-700 shadow ring-1 ring-scarlet-200 transition hover:bg-scarlet-50"
                  title={locale === 'ar' ? 'تحديد الطبيب الافتراضي' : 'Set default doctor'}
@@ -2373,6 +2414,7 @@ export function ReceptionPage() {
               onClick={() => defaultDoctorMutation.mutate({
                 departmentId: defaultDoctorDepartment?.department_id ?? 0,
                 doctorId: defaultDoctorId,
+                nurseId: defaultNurseId,
               })}
             >
               {locale === 'ar' ? 'حفظ' : 'Save'}
@@ -2448,9 +2490,40 @@ export function ReceptionPage() {
               </p>
               <div className="space-y-1.5">
                 {draftItems.map((item) => (
-                  <div key={item.key} className="flex items-center justify-between gap-3 text-xs">
+                  <div key={item.key} className="flex flex-wrap items-center justify-between gap-2 text-xs">
                     <span className="min-w-0 truncate font-semibold text-ink">{item.name}</span>
-                    <span className="shrink-0 font-bold tabular-nums text-scarlet-700">{money(item.price)}</span>
+                    <div className="flex items-center gap-2">
+                      <Input
+                        type="number"
+                        min={1}
+                        value={draftQuantities[item.key] ?? 1}
+                        onChange={(event) =>
+                          setDraftQuantities((current) => ({
+                            ...current,
+                            [item.key]: Math.max(1, Number(event.target.value || 1)),
+                          }))
+                        }
+                        className="h-8 w-16 text-xs"
+                      />
+                      {item.is_price_variable ? (
+                        <Input
+                          type="number"
+                          min={0}
+                          value={draftPrices[item.key] ?? item.price}
+                          onChange={(event) =>
+                            setDraftPrices((current) => ({
+                              ...current,
+                              [item.key]: Number(event.target.value || 0),
+                            }))
+                          }
+                          className="h-8 w-24 text-xs"
+                        />
+                      ) : (
+                        <span className="shrink-0 font-bold tabular-nums text-scarlet-700">
+                          {money((draftQuantities[item.key] ?? 1) * item.price)}
+                        </span>
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>

@@ -1047,6 +1047,8 @@ export interface ReceptionDepartment {
   session_id?: number | null
   doctor_id?: number | null
   doctor_name?: string | null
+  nurse_id?: number | null
+  nurse_name?: string | null
   opened_by_name?: string | null
   opened_at?: string | null
 }
@@ -1123,6 +1125,8 @@ export interface ReceptionShiftSummary {
     name_en?: string | null
     doctor_id?: number | null
     doctor_name?: string | null
+    nurse_id?: number | null
+    nurse_name?: string | null
     opened_by_name?: string | null
     opened_at?: string | null
   }>
