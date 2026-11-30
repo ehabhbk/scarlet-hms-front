@@ -41,6 +41,7 @@ import { cn } from '@/lib/utils'
 import type {
   ApiEnvelope,
   LabDevice,
+  LabDeviceFetchResponse,
   LabDeviceFetchResult,
   LabDeviceMessage,
   LabDeviceValue,
@@ -528,16 +529,29 @@ export function ResultEntryWorkspace() {
     setAutoFetching(true)
 
     try {
-      const { data } = await api.get<ApiEnvelope<LabDeviceFetchResult[]>>(
-        `/lab-orders/${order.id}/device-values`,
+      const { data } = await api.post<ApiEnvelope<LabDeviceFetchResponse>>(
+        `/lab-orders/${order.id}/fetch-devices`,
       )
-      const count = applyResults(data.data, overwrite, order.items)
+      let results = data.data.values
+
+      if (!results.length) {
+        const stored = await api.get<ApiEnvelope<LabDeviceFetchResult[]>>(
+          `/lab-orders/${order.id}/device-values`,
+        )
+        results = stored.data.data
+      }
+
+      const count = applyResults(results, overwrite, order.items)
 
       if (!silent) {
-        if (data.data.length) {
-          toast.success(`تم جلب ${count} قيمة من ${data.data.length} فحص جاهز`)
+        const failed = data.data.polls.filter((poll) => !poll.result.ok)
+        if (results.length) {
+          toast.success(`تم جلب ${count} قيمة من ${results.length} فحص جاهز`)
         } else {
-          toast.info('لا توجد نتائج جاهزة من الأجهزة لهذه العينة')
+          const detail = failed
+            .map((poll) => `${poll.device.code}: ${poll.result.error ?? 'لا رد'}`)
+            .join(' | ')
+          toast.info(detail ? `لا توجد نتائج جاهزة — ${detail}` : 'لا توجد نتائج جاهزة من الأجهزة لهذه العينة')
         }
       }
     } catch (error) {
@@ -555,19 +569,35 @@ export function ResultEntryWorkspace() {
 
   async function fetchOne(item: LabOrderItem) {
     setFetchingItemId(item.id)
+    const orderId = selectedOrder?.id ?? item.lab_order_id
 
     try {
-      const { data } = await api.get<ApiEnvelope<LabDeviceFetchResult | null>>(
-        `/lab-order-items/${item.id}/device-values`,
+      const { data } = await api.post<ApiEnvelope<LabDeviceFetchResponse>>(
+        `/lab-orders/${orderId}/fetch-devices`,
+        { item_id: item.id },
       )
+      let result = data.data.values.find((entry) => entry.lab_order_item_id === item.id)
 
-      if (!data.data) {
-        toast.info(`لا توجد نتيجة جاهزة لـ ${item.test?.code ?? 'هذا الفحص'}`)
+      if (!result) {
+        const stored = await api.get<ApiEnvelope<LabDeviceFetchResult | null>>(
+          `/lab-order-items/${item.id}/device-values`,
+        )
+        result = stored.data.data ?? undefined
+      }
+
+      if (!result) {
+        const failed = data.data.polls.filter((poll) => !poll.result.ok)
+        const detail = failed
+          .map((poll) => `${poll.device.code}: ${poll.result.error ?? 'لا رد'}`)
+          .join(' | ')
+        toast.info(detail
+          ? `لا توجد نتيجة جاهزة لـ ${item.test?.code ?? 'هذا الفحص'} — ${detail}`
+          : `لا توجد نتيجة جاهزة لـ ${item.test?.code ?? 'هذا الفحص'}`)
         return
       }
 
-      const count = applyResults([data.data], true, items)
-      toast.success(`تم جلب ${count} قيمة من ${data.data.device?.name ?? 'الجهاز'} للمراجعة`)
+      const count = applyResults([result], true, items)
+      toast.success(`تم جلب ${count} قيمة من ${result.device?.name ?? 'الجهاز'} للمراجعة`)
     } catch (error) {
       toast.error(parseApiError(error).message || 'تعذر جلب نتيجة الفحص')
     } finally {
@@ -887,11 +917,11 @@ export function ResultEntryWorkspace() {
   .toolbar button { border: 0; border-radius: 8px; background: var(--scarlet); color: #fff; padding: 9px 18px; font-weight: 700; cursor: pointer; font-size: 13px; }
   .toolbar button:hover { background: #6f1732; }
   .page { position: relative; width: 210mm; min-height: 297mm; margin: 18px auto; padding: 16mm 14mm; background: #fff; box-shadow: 0 8px 30px rgba(15, 23, 42, .12); overflow: hidden; }
-  .watermark { position: absolute; inset: 0; display: grid; place-items: center; opacity: .10; pointer-events: none; z-index: 0; transform: rotate(-24deg); }
-  .watermark img { width: 75%; max-width: 520px; object-fit: contain; }
+  .watermark { position: absolute; inset: 0; display: grid; place-items: center; opacity: .24; pointer-events: none; z-index: 0; transform: rotate(-24deg); mix-blend-mode: multiply; }
+  .watermark img { width: 75%; max-width: 520px; object-fit: contain; filter: grayscale(100%) contrast(1.15); }
    .watermark img.wide { width: 95%; max-width: none; }
    .watermark img.stretch { width: 100%; height: 100%; max-width: none; object-fit: fill; }
-  .watermark span { font-size: 72px; font-weight: 900; letter-spacing: 10px; color: var(--scarlet); }
+  .watermark span { font-size: 72px; font-weight: 900; letter-spacing: 10px; color: var(--scarlet); opacity: .9; }
   .content { position: relative; z-index: 1; }
   .brand-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; border-bottom: 3px solid var(--scarlet); padding-bottom: 12px; }
   .brand-left { display: flex; align-items: center; gap: 12px; }
@@ -956,6 +986,9 @@ export function ResultEntryWorkspace() {
     body { background: #fff; }
     .toolbar { display: none; }
     .page { width: 210mm; min-height: 297mm; margin: 18px auto; padding: 16mm 14mm; box-shadow: none; }
+    .watermark { position: fixed; inset: 0; opacity: .34; }
+    .watermark img { opacity: 1; }
+    td, th, .section-head p, .value-text, .footer { text-shadow: 0 0 2px rgba(255, 255, 255, .95); }
   }
 </style>
 </head>
@@ -1676,7 +1709,7 @@ export function ResultEntryWorkspace() {
           <div className="py-6 text-center text-sm text-ink-muted">
             <p>لا توجد رسائل جهاز مرتبطة بهذا الرقم.</p>
             <p className="mt-2 text-xs">
-              الجلب يقرأ ما أرسله الجهاز إلى خادم النظام فقط. تأكد أن الجهاز يرسل النتيجة إلى الخادم عبر HL7 على المنفذ 2575 أو ASTM على المنفذ 2576، وأن رقم العينة في الرسالة هو {sampleReference(selectedOrder)}.
+              زر الجلب يستجوب الأجهزة المرتبطة بالفحوص ثم يقرأ الردود الواردة. إن كان الجهاز يرسل النتائج بدلاً من الاستجابة للاستجواب، فأرسلها عبر HL7 على المنفذ 2575 أو ASTM على المنفذ 2576، مع رقم العينة {sampleReference(selectedOrder)} أو رقم الطلب.
             </p>
           </div>
         )}

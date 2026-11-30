@@ -133,6 +133,38 @@ const itemLabel = (
   codeFirst = false,
 ) => (codeFirst && item.code ? item.code : itemName(item, locale))
 const moneyNumber = (value: number) => Math.round(value * 100) / 100
+
+const dueAmount = (mode: string | null | undefined, value: number | null | undefined, net: number) => {
+  const numeric = Number(value ?? 100)
+  return moneyNumber(mode === 'fixed' ? numeric : (net * numeric) / 100)
+}
+
+const serviceEntitlements = (service: Service | undefined, net: number, insured: boolean) => {
+  if (!service) return { doctor: net, nurse: net }
+
+  const resolve = (type: 'doctor' | 'nurse') => {
+    const rule = service.entitlements?.find((entry) => entry.staff_type === type)
+    if (rule) {
+      const mode = insured && rule.insured_due_mode
+        ? rule.insured_due_mode
+        : rule.due_mode ?? 'percent'
+      const value = insured && rule.insured_due_mode
+        ? rule.insured_due_value ?? rule.due_value ?? 0
+        : rule.due_value ?? 0
+      return Math.max(0, dueAmount(mode, value, net))
+    }
+    const mode = insured && service[`${type}_insured_due_mode`]
+      ? service[`${type}_insured_due_mode`]
+      : service[`${type}_due_mode`] ?? 'percent'
+    const value = insured && service[`${type}_insured_due_mode`]
+      ? service[`${type}_insured_due_value`] ?? service[`${type}_due_value`] ?? 100
+      : service[`${type}_due_value`] ?? 100
+    return Math.max(0, dueAmount(mode, value, net))
+  }
+
+  return { doctor: resolve('doctor'), nurse: resolve('nurse') }
+}
+
 const splitName = (name: string): [string, string] => {
   const parts = name.trim().split(/\s+/).filter(Boolean)
   const first = parts.shift() ?? ''
@@ -176,6 +208,9 @@ export function ReceptionPage() {
   const [selectedShiftId, setSelectedShiftId] = useState<number | null>(null)
   const [shiftModalOpen, setShiftModalOpen] = useState(false)
   const [departmentsModalOpen, setDepartmentsModalOpen] = useState(false)
+  const [defaultDoctorDepartment, setDefaultDoctorDepartment] = useState<ReceptionShiftSummary['open_departments'][number] | null>(null)
+  const [defaultDoctorId, setDefaultDoctorId] = useState('')
+  const [departmentDoctorSelections, setDepartmentDoctorSelections] = useState<Record<number, string>>({})
   const [selectedDepartmentId, setSelectedDepartmentId] = useState('')
   const [patientFormOpen, setPatientFormOpen] = useState(false)
   const [patientForm, setPatientForm] = useState<PatientForm>(emptyPatient)
@@ -318,6 +353,15 @@ export function ReceptionPage() {
     enabled: Boolean(selectedDepartmentId),
   })
 
+  const departmentStaffQuery = useQuery({
+    queryKey: ['reception', 'staff', 'all'],
+    queryFn: async () => {
+      const { data } = await api.get<ApiEnvelope<ReceptionStaffMember[]>>('/reception/staff')
+      return data.data
+    },
+    enabled: departmentsModalOpen || Boolean(defaultDoctorDepartment),
+  })
+
   const shiftVisitsQuery = useQuery({
     queryKey: ['reception-visits', 'shift', activeShiftId],
     queryFn: async () => {
@@ -374,6 +418,9 @@ export function ReceptionPage() {
   const staff = staffQuery.data ?? []
   const doctors = staff.filter((member) => member.roles.some((role) => role.name !== 'nurse'))
   const nurses = staff.filter((member) => member.roles.some((role) => role.name === 'nurse'))
+  const allDepartmentDoctors = (departmentStaffQuery.data ?? []).filter((member) =>
+    member.roles.some((role) => role.name !== 'nurse'),
+  )
 
   const shiftVisits = shiftVisitsQuery.data ?? []
   const departmentVisits = useMemo(() => {
@@ -454,6 +501,7 @@ export function ReceptionPage() {
     }))
     const itemCounts: Record<'service' | 'lab' | 'radiology', number> = { service: 0, lab: 0, radiology: 0 }
     const dues = new Map<string, { id: number; name: string; role: 'doctor' | 'nurse'; amount: number }>()
+    const servicesById = new Map((servicesQuery.data ?? []).map((service) => [service.id, service]))
     let gross = 0
     let discount = 0
     let paid = 0
@@ -472,14 +520,19 @@ export function ReceptionPage() {
         itemCounts[kind] += 1
         gross = moneyNumber(gross + Number(item.price || 0))
         discount = moneyNumber(discount + Number(item.discount_amount || 0))
+        if (item.type !== 'service') continue
         const net = Number(item.net_price || 0)
         if (net <= 0) continue
-        if (item.doctor_id) addDue(item.doctor_id, 'doctor', net)
+        const insured = Boolean(visit.insurance_provider?.id || visit.patient?.insurance_provider_id)
+          || Number(visit.insurance_company_amount || 0) > 0
+          || Number(item.insurance_amount || 0) > 0
+        const entitlements = serviceEntitlements(servicesById.get(Number(item.reference_id)), net, insured)
+        if (item.doctor_id) addDue(item.doctor_id, 'doctor', entitlements.doctor)
         const nurseIds = item.nurse_ids?.length
           ? item.nurse_ids
           : item.nurse_id ? [item.nurse_id] : []
         if (nurseIds.length > 0) {
-          const share = moneyNumber(net / nurseIds.length)
+          const share = moneyNumber(entitlements.nurse / nurseIds.length)
           for (const nurseId of nurseIds) addDue(nurseId, 'nurse', share)
         }
       }
@@ -498,7 +551,7 @@ export function ReceptionPage() {
       dues: dueList,
       duesTotal: moneyNumber(dueList.reduce((sum, entry) => sum + entry.amount, 0)),
     }
-  }, [patientGroups, staff])
+  }, [patientGroups, staff, servicesQuery.data])
 
   const payAllVisits = selectedPatientVisits.filter((visit) =>
     moneyNumber(visitPatientAmount(visit) - visitPaidAmount(visit)) > 0.01)
@@ -737,8 +790,9 @@ export function ReceptionPage() {
   })
 
   const departmentActionMutation = useMutation({
-    mutationFn: async ({ departmentId, action }: { departmentId: number; action: 'open' | 'close' }) => {
-      const { data } = await api.post<ApiEnvelope<unknown>>(`/reception/departments/${departmentId}/${action}`)
+    mutationFn: async ({ departmentId, action, doctorId }: { departmentId: number; action: 'open' | 'close'; doctorId?: string }) => {
+      const payload = action === 'open' && doctorId ? { doctor_id: Number(doctorId) } : {}
+      const { data } = await api.post<ApiEnvelope<unknown>>(`/reception/departments/${departmentId}/${action}`, payload)
       return data
     },
     onSuccess: (_data, variables) => {
@@ -750,6 +804,21 @@ export function ReceptionPage() {
       toast.success(variables.action === 'open'
         ? (locale === 'ar' ? 'تم فتح القسم' : 'Department opened')
         : (locale === 'ar' ? 'تم إغلاق القسم' : 'Department closed'))
+    },
+    onError: (error) => toast.error(parseApiError(error).message),
+  })
+
+  const defaultDoctorMutation = useMutation({
+    mutationFn: async ({ departmentId, doctorId }: { departmentId: number; doctorId: string }) => {
+      const { data } = await api.patch<ApiEnvelope<unknown>>(`/reception/departments/${departmentId}/default-doctor`, {
+        doctor_id: doctorId ? Number(doctorId) : null,
+      })
+      return data
+    },
+    onSuccess: () => {
+      invalidateReception()
+      setDefaultDoctorDepartment(null)
+      toast.success(locale === 'ar' ? 'تم تحديث الطبيب الافتراضي' : 'Default doctor updated')
     },
     onError: (error) => toast.error(parseApiError(error).message),
   })
@@ -1567,14 +1636,14 @@ export function ReceptionPage() {
             const active = String(openDepartment.department_id) === selectedDepartmentId
             const count = patientCounts.get(openDepartment.department_id)?.size ?? 0
             return (
-              <button
-                key={openDepartment.id}
-                type="button"
-                onClick={() => selectDepartment(openDepartment.department_id)}
-                className={`flex min-w-[210px] shrink-0 items-center gap-2 rounded-lg border px-2.5 py-1.5 text-right transition ${
-                  active ? 'border-scarlet-500 bg-scarlet-50' : 'border-line bg-surface hover:border-scarlet-200'
-                }`}
-              >
+              <div key={openDepartment.id} className="relative shrink-0">
+                <button
+                  type="button"
+                  onClick={() => selectDepartment(openDepartment.department_id)}
+                  className={`flex min-w-[210px] items-center gap-2 rounded-lg border px-2.5 py-1.5 text-right transition ${
+                    active ? 'border-scarlet-500 bg-scarlet-50' : 'border-line bg-surface hover:border-scarlet-200'
+                  }`}
+                >
                 <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-success-50 text-success-700">
                   <Building2 className="h-4 w-4" />
                 </span>
@@ -1591,8 +1660,21 @@ export function ReceptionPage() {
                 <span className="rounded-md bg-scarlet-50 px-1.5 py-0.5 text-[10px] font-extrabold tabular-nums text-scarlet-700">
                   {count} {locale === 'ar' ? 'مريض' : 'pts'}
                 </span>
-              </button>
-            )
+               </button>
+               <button
+                 type="button"
+                 onClick={(event) => {
+                   event.stopPropagation()
+                   setDefaultDoctorDepartment(openDepartment)
+                   setDefaultDoctorId(String(openDepartment.doctor_id ?? ''))
+                 }}
+                 className="absolute -top-1 -left-1 grid h-6 w-6 place-items-center rounded-full bg-white text-scarlet-700 shadow ring-1 ring-scarlet-200 transition hover:bg-scarlet-50"
+                 title={locale === 'ar' ? 'تحديد الطبيب الافتراضي' : 'Set default doctor'}
+               >
+                 <Stethoscope className="h-3.5 w-3.5" />
+               </button>
+             </div>
+             )
           })}
         </div>
       </Card>
@@ -2225,26 +2307,49 @@ export function ReceptionPage() {
                           {department.name}
                           <span className="ms-1.5 text-[10px] font-normal text-ink-muted">{count} {locale === 'ar' ? 'مريض' : 'pts'}</span>
                         </span>
-                        <span className="block text-[10px] text-ink-muted">{department.code} · {session?.opened_by_name ?? '—'}</span>
+                        <span className="block text-[10px] text-ink-muted">
+                          {department.code} · {session?.opened_by_name ?? '—'}
+                          {session?.doctor_name ? ` · ${locale === 'ar' ? 'الطبيب' : 'Doctor'}: ${session.doctor_name}` : ''}
+                        </span>
                       </span>
                       <Badge tone={isOpen ? 'success' : 'neutral'} dot>
                         {isOpen ? (locale === 'ar' ? 'مفتوح' : 'Open') : (locale === 'ar' ? 'مغلق' : 'Closed')}
                       </Badge>
                     </button>
                     {canManage ? (
-                      <button
-                        type="button"
-                        onClick={() => departmentActionMutation.mutate({
-                          departmentId: department.id,
-                          action: isOpen ? 'close' : 'open',
-                        })}
-                        className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg transition ${
-                          isOpen ? 'text-danger-600 hover:bg-danger-50' : 'text-success-700 hover:bg-success-50'
-                        }`}
-                        title={isOpen ? (locale === 'ar' ? 'إغلاق القسم' : 'Close department') : (locale === 'ar' ? 'فتح القسم' : 'Open department')}
-                      >
-                        {isOpen ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
-                      </button>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {!isOpen ? (
+                          <Select
+                            value={departmentDoctorSelections[department.id] ?? ''}
+                            onChange={(event) =>
+                              setDepartmentDoctorSelections((current) => ({
+                                ...current,
+                                [department.id]: event.target.value,
+                              }))
+                            }
+                            className="h-8 min-w-[120px] text-xs"
+                          >
+                            <option value="">{locale === 'ar' ? 'طبيب افتراضي (اختياري)' : 'Default doctor (optional)'}</option>
+                            {allDepartmentDoctors.map((doctor) => (
+                              <option key={doctor.id} value={doctor.id}>{doctor.name}</option>
+                            ))}
+                          </Select>
+                        ) : null}
+                        <button
+                          type="button"
+                          onClick={() => departmentActionMutation.mutate({
+                            departmentId: department.id,
+                            action: isOpen ? 'close' : 'open',
+                            doctorId: departmentDoctorSelections[department.id],
+                          })}
+                          className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg transition ${
+                            isOpen ? 'text-danger-600 hover:bg-danger-50' : 'text-success-700 hover:bg-success-50'
+                          }`}
+                          title={isOpen ? (locale === 'ar' ? 'إغلاق القسم' : 'Close department') : (locale === 'ar' ? 'فتح القسم' : 'Open department')}
+                        >
+                          {isOpen ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
+                        </button>
+                      </div>
                     ) : null}
                   </div>
                 )
@@ -2252,6 +2357,44 @@ export function ReceptionPage() {
             </div>
           )}
         </div>
+      </Modal>
+
+      <Modal
+        open={Boolean(defaultDoctorDepartment)}
+        onClose={() => setDefaultDoctorDepartment(null)}
+        title={locale === 'ar' ? 'الطبيب الافتراضي للقسم' : 'Default doctor for department'}
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setDefaultDoctorDepartment(null)}>
+              {locale === 'ar' ? 'إلغاء' : 'Cancel'}
+            </Button>
+            <Button
+              loading={defaultDoctorMutation.isPending}
+              onClick={() => defaultDoctorMutation.mutate({
+                departmentId: defaultDoctorDepartment?.department_id ?? 0,
+                doctorId: defaultDoctorId,
+              })}
+            >
+              {locale === 'ar' ? 'حفظ' : 'Save'}
+            </Button>
+          </>
+        }
+      >
+        <Field label={locale === 'ar' ? 'الطبيب' : 'Doctor'}>
+          <Select value={defaultDoctorId} onChange={(event) => setDefaultDoctorId(event.target.value)}>
+            <option value="">{locale === 'ar' ? 'بدون طبيب افتراضي' : 'No default doctor'}</option>
+            {allDepartmentDoctors.map((doctor) => (
+              <option key={doctor.id} value={doctor.id}>
+                {doctor.is_online ? '🟢' : '🔴'} {doctor.name}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <p className="mt-2 text-xs text-ink-muted">
+          {locale === 'ar'
+            ? 'النقطة الخضراء تعني أن الطبيب مسجل دخول حاليًا، والحمراء تعني غير مسجل.'
+            : 'Green dot means the doctor is currently logged in; red means not logged in.'}
+        </p>
       </Modal>
 
       <Modal

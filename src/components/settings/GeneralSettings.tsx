@@ -15,17 +15,23 @@ const groupLabels: Record<string, string> = {
   general: 'عام',
   hospital: 'معلومات المستشفى',
   branding: 'الهوية البصرية',
-  queues: 'الطوابير وشاشة العرض',
+  clinics: 'العيادات',
   scheduling: 'المواعيد',
-  finance: 'المالية',
+  queues: 'الطوابير وشاشة العرض',
+  display: 'شاشة العرض',
   patients: 'المرضى',
   audit: 'السجلات والتدقيق',
   security: 'الأمان',
   services: 'الخدمات',
-  laboratory: 'المختبر',
   whatsapp: 'واتساب',
-  display: 'شاشة العرض',
-  clinics: 'العيادات',
+  finance: 'المالية',
+  laboratory: 'المختبر',
+}
+
+const tabLabels: Record<string, string> = {
+  general: 'الإعدادات العامة',
+  finance: 'المالية',
+  laboratory: 'المختبر',
 }
 
 const keyLabels: Record<string, string> = {
@@ -86,6 +92,8 @@ const imageDisplayModes = [
   { value: 'stretch', label: 'متسع' },
 ]
 
+const tabOrder = ['general', 'finance', 'laboratory']
+
 export function GeneralSettings() {
   const queryClient = useQueryClient()
   const [values, setValues] = useState<Record<string, unknown>>({})
@@ -137,8 +145,8 @@ export function GeneralSettings() {
 
     const preferred = [
       'general', 'hospital', 'branding', 'clinics', 'scheduling', 'queues',
-      'display', 'finance', 'patients', 'audit', 'security', 'services',
-      'laboratory', 'whatsapp',
+      'display', 'patients', 'audit', 'security', 'services', 'whatsapp',
+      'finance', 'laboratory',
     ]
 
     return Array.from(map.entries()).sort(([a], [b]) => {
@@ -154,35 +162,104 @@ export function GeneralSettings() {
     return <div className="card"><EmptyState icon={Settings2} title="لا توجد إعدادات" /></div>
   }
 
-  const defaultGroup = grouped.some(([group]) => group === 'general') ? 'general' : grouped[0][0]
-  const currentGroup = activeGroup && grouped.some(([group]) => group === activeGroup)
+  const availableTabs = tabOrder.filter((tab) => grouped.some(([group]) => group === tab))
+  const currentGroup = activeGroup && availableTabs.includes(activeGroup)
     ? activeGroup
-    : defaultGroup
-  const currentSettings = grouped.find(([group]) => group === currentGroup)?.[1] ?? []
+    : availableTabs[0] ?? 'general'
+
+  const renderSetting = (setting: Setting) => {
+    const label = keyLabels[setting.key] ?? setting.key
+    const current = values[setting.key]
+
+    if (setting.key.startsWith('lab_report_') && setting.key.endsWith('_display_mode')) {
+      return (
+        <Field key={setting.key} label={label}>
+          <select
+            className="field"
+            value={current == null ? 'normal' : String(current)}
+            onChange={(event) => setValues((prev) => ({
+              ...prev,
+              [setting.key]: event.target.value,
+            }))}
+          >
+            {imageDisplayModes.map((mode) => (
+              <option key={mode.value} value={mode.value}>{mode.label}</option>
+            ))}
+          </select>
+        </Field>
+      )
+    }
+
+    if (setting.key === 'hospital_logo_url' || setting.key.endsWith('_image_url')) {
+      return (
+        <ImageSettingField
+          key={setting.key}
+          settingKey={setting.key}
+          label={label}
+          group={setting.group}
+          hint={imageSettingHints[setting.key]}
+        />
+      )
+    }
+
+    if (setting.type === 'boolean') {
+      return (
+        <label key={setting.key} className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-line bg-surface-muted/40 px-3 py-2.5">
+          <span className="text-sm font-semibold text-ink">{label}</span>
+          <input
+            type="checkbox"
+            checked={Boolean(current)}
+            onChange={(event) => setValues((prev) => ({ ...prev, [setting.key]: event.target.checked }))}
+            className="h-4 w-4 accent-scarlet-700"
+          />
+        </label>
+      )
+    }
+
+    const isLong = String(setting.key).includes('address') || String(setting.key).includes('notice') || String(setting.key).includes('api_url')
+    return (
+      <Field key={setting.key} label={label}>
+        {isLong ? (
+          <Textarea
+            value={current == null ? '' : String(current)}
+            onChange={(event) => setValues((prev) => ({ ...prev, [setting.key]: event.target.value }))}
+          />
+        ) : (
+          <Input
+            type={setting.type === 'integer' || setting.type === 'double' ? 'number' : 'text'}
+            value={current == null ? '' : String(current)}
+            onChange={(event) => setValues((prev) => ({
+              ...prev,
+              [setting.key]: setting.type === 'integer' || setting.type === 'double'
+                ? Number(event.target.value)
+                : event.target.value,
+            }))}
+          />
+        )}
+      </Field>
+    )
+  }
+
+  const mergedGroups = grouped.filter(([group]) => group !== 'finance' && group !== 'laboratory')
+  const sectionGroups = currentGroup === 'general' ? mergedGroups : grouped.filter(([group]) => group === currentGroup)
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap gap-1.5 rounded-2xl border border-line bg-surface p-1.5">
-          {grouped.map(([group, settings]) => (
+          {availableTabs.map((tab) => (
             <button
-              key={group}
+              key={tab}
               type="button"
-              onClick={() => setActiveGroup(group)}
+              onClick={() => setActiveGroup(tab)}
               className={cn(
-                'flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-bold transition',
-                group === currentGroup
+                'rounded-xl px-4 py-2 text-xs font-bold transition',
+                tab === currentGroup
                   ? 'bg-scarlet-800 text-white shadow-sm'
                   : 'text-ink hover:bg-surface-muted',
               )}
             >
-              <span>{groupLabels[group] ?? group}</span>
-              <span className={cn(
-                'rounded-md px-1.5 py-0.5 text-[10px] font-black',
-                group === currentGroup ? 'bg-white/15 text-white' : 'bg-surface-muted text-ink-subtle',
-              )}>
-                {settings.length}
-              </span>
+              {tabLabels[tab] ?? tab}
             </button>
           ))}
         </div>
@@ -192,83 +269,19 @@ export function GeneralSettings() {
         </Button>
       </div>
 
-      <section className="card p-5">
-        <h2 className="mb-4 text-base font-bold text-ink">{groupLabels[currentGroup] ?? currentGroup}</h2>
-        <div className="grid gap-4 sm:grid-cols-2">
-          {currentSettings.map((setting) => {
-            const label = keyLabels[setting.key] ?? setting.key
-            const current = values[setting.key]
-
-            if (setting.key.startsWith('lab_report_') && setting.key.endsWith('_display_mode')) {
-              return (
-                <Field key={setting.key} label={label}>
-                  <select
-                    className="field"
-                    value={current == null ? 'normal' : String(current)}
-                    onChange={(event) => setValues((prev) => ({
-                      ...prev,
-                      [setting.key]: event.target.value,
-                    }))}
-                  >
-                    {imageDisplayModes.map((mode) => (
-                      <option key={mode.value} value={mode.value}>{mode.label}</option>
-                    ))}
-                  </select>
-                </Field>
-              )
-            }
-
-            if (setting.key === 'hospital_logo_url' || setting.key.endsWith('_image_url')) {
-              return (
-                <ImageSettingField
-                  key={setting.key}
-                  settingKey={setting.key}
-                  label={label}
-                  group={setting.group}
-                  hint={imageSettingHints[setting.key]}
-                />
-              )
-            }
-
-            if (setting.type === 'boolean') {
-              return (
-                <label key={setting.key} className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-line bg-surface-muted/40 px-3 py-2.5">
-                  <span className="text-sm font-semibold text-ink">{label}</span>
-                  <input
-                    type="checkbox"
-                    checked={Boolean(current)}
-                    onChange={(event) => setValues((prev) => ({ ...prev, [setting.key]: event.target.checked }))}
-                    className="h-4 w-4 accent-scarlet-700"
-                  />
-                </label>
-              )
-            }
-
-            const isLong = String(setting.key).includes('address') || String(setting.key).includes('notice') || String(setting.key).includes('api_url')
-            return (
-              <Field key={setting.key} label={label}>
-                {isLong ? (
-                  <Textarea
-                    value={current == null ? '' : String(current)}
-                    onChange={(event) => setValues((prev) => ({ ...prev, [setting.key]: event.target.value }))}
-                  />
-                ) : (
-                  <Input
-                    type={setting.type === 'integer' || setting.type === 'double' ? 'number' : 'text'}
-                    value={current == null ? '' : String(current)}
-                    onChange={(event) => setValues((prev) => ({
-                      ...prev,
-                      [setting.key]: setting.type === 'integer' || setting.type === 'double'
-                        ? Number(event.target.value)
-                        : event.target.value,
-                    }))}
-                  />
-                )}
-              </Field>
-            )
-          })}
-        </div>
-      </section>
+      {sectionGroups.map(([group, settings]) => (
+        <section key={group} className="card p-5">
+          <div className="mb-4 flex items-center justify-between gap-3">
+            <h2 className="text-base font-bold text-ink">{groupLabels[group] ?? group}</h2>
+            <span className="rounded-md bg-surface-muted px-2 py-0.5 text-[10px] font-black text-ink-subtle">
+              {settings.length}
+            </span>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            {settings.map(renderSetting)}
+          </div>
+        </section>
+      ))}
 
       {currentGroup === 'finance' ? <FinancialSettings /> : null}
     </div>

@@ -1045,6 +1045,8 @@ export interface ReceptionDepartment {
   is_active: boolean
   is_open: boolean
   session_id?: number | null
+  doctor_id?: number | null
+  doctor_name?: string | null
   opened_by_name?: string | null
   opened_at?: string | null
 }
@@ -1076,6 +1078,7 @@ export interface ReceptionStaffMember {
   salary_account?: Pick<Account, 'id' | 'code' | 'name_ar' | 'name_en'> | null
   department_id?: number | null
   department?: Pick<Department, 'id' | 'name_ar' | 'name_en'> | null
+  is_online?: boolean
   roles: Array<Pick<Role, 'id' | 'name' | 'name_ar' | 'name_en'>>
 }
 
@@ -1118,6 +1121,8 @@ export interface ReceptionShiftSummary {
     department_id: number
     name_ar?: string | null
     name_en?: string | null
+    doctor_id?: number | null
+    doctor_name?: string | null
     opened_by_name?: string | null
     opened_at?: string | null
   }>
@@ -1333,6 +1338,15 @@ export interface ClinicalDeviceMessage {
 
 
 // Services & Radiology studies
+export interface ServiceEntitlement {
+  id?: number
+  staff_type: 'doctor' | 'nurse'
+  due_mode: 'percent' | 'fixed'
+  due_value: number
+  insured_due_mode?: 'percent' | 'fixed' | null
+  insured_due_value?: number | null
+}
+
 export interface Service {
   id: number
   code: string
@@ -1341,6 +1355,16 @@ export interface Service {
   category?: string | null
   price: number
   revenue_account_id?: number | null
+  doctor_due_mode?: 'percent' | 'fixed' | null
+  doctor_due_value?: number | null
+  doctor_insured_due_mode?: 'percent' | 'fixed' | null
+  doctor_insured_due_value?: number | null
+  nurse_due_mode?: 'percent' | 'fixed' | null
+  nurse_due_value?: number | null
+  nurse_insured_due_mode?: 'percent' | 'fixed' | null
+  nurse_insured_due_value?: number | null
+  entitlements?: ServiceEntitlement[]
+  is_price_variable?: boolean
   is_active: boolean
 }
 
@@ -1432,6 +1456,21 @@ export interface LabDeviceFetchResult {
     parsed_summary?: string | null
   } | null
   values: LabDeviceValue[]
+}
+
+export interface LabDeviceFetchResponse {
+  polls: Array<{
+    device: { id: number; code: string; name: string }
+    result: {
+      ok: boolean
+      frames: number
+      imported: number
+      error: string | null
+      protocol: string | null
+      query_sent: string | null
+    }
+  }>
+  values: LabDeviceFetchResult[]
 }
 
 export interface Surgery {

@@ -142,7 +142,7 @@ export const en: Translation = {
     subtitle: 'Complete management of hospital, services, laboratory and radiology settings',
   },
   settingsNav: {
-    generalDesc: 'Hospital details, queue, finance and security',
+    generalDesc: 'Hospital details, general settings, finance and laboratory in one page',
     departmentsDesc: 'Departments and clinics — create, edit and delete',
     servicesDesc: 'Service catalogue and pricing',
     labTestsDesc: 'Tests, prices, parameters, units and reference ranges',
