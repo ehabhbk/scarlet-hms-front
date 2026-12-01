@@ -618,19 +618,19 @@ export function ReceptionPage() {
     if (addKind === 'lab') setLabIds((current) => toggleId(current, id))
     if (addKind === 'radiology') setStudyIds((current) => toggleId(current, id))
   }
-  const assignedCatalogIds = new Set(
-    assignedItems
-      .filter(({ item }) => item.type === (addKind === 'service' ? 'service' : addKind === 'lab' ? 'lab' : 'radiology'))
-      .map(({ item }) => Number(item.reference_id)),
-  )
   const filteredCatalog = catalogItems.filter((item) => {
-    if (assignedCatalogIds.has(item.id)) return false
     const needle = addSearch.trim().toLowerCase()
     return ! needle || `${item.name_ar} ${item.name_en ?? ''} ${item.code ?? ''}`.toLowerCase().includes(needle)
   })
 
   const assignedItems = selectedPatientVisits.flatMap((visit) =>
     (visit.items ?? []).map((item) => ({ item, visit })),
+  )
+
+  const assignedCatalogIds = new Set(
+    assignedItems
+      .filter(({ item }) => item.type === (addKind === 'service' ? 'service' : addKind === 'lab' ? 'lab' : 'radiology'))
+      .map(({ item }) => Number(item.reference_id)),
   )
 
   const canEditVisit = (visit: ReceptionVisit) => Boolean(visit.is_editable) && canManage
@@ -1247,12 +1247,23 @@ export function ReceptionPage() {
         return (
           <label
             key={item.id}
-            className={`cursor-pointer rounded-xl border px-3 py-2 text-xs transition ${
-              active ? 'border-scarlet-500 bg-scarlet-50 shadow-sm' : 'border-line bg-surface hover:border-scarlet-200'
-            }`}
+            className={`rounded-xl border px-3 py-2 text-xs transition ${assignedCatalogIds.has(item.id) ? 'cursor-not-allowed border-line bg-surface-muted/40 opacity-60' : active ? 'cursor-pointer border-scarlet-500 bg-scarlet-50 shadow-sm' : 'cursor-pointer border-line bg-surface hover:border-scarlet-200'}`}
+            title={assignedCatalogIds.has(item.id) ? (locale === 'ar' ? 'هذا العنصر مضاف في هذه الزيارة' : 'Already added in this visit') : undefined}
           >
             <span className="flex items-center gap-2">
-              <input type="checkbox" checked={active} onChange={() => toggle(item.id)} className="mt-0.5" />
+              <input
+                type="checkbox"
+                checked={active || assignedCatalogIds.has(item.id)}
+                disabled={assignedCatalogIds.has(item.id)}
+                onChange={() => {
+                  if (assignedCatalogIds.has(item.id)) {
+                    toast.error(locale === 'ar' ? 'هذا الفحص/الخدمة/الأشعة مضاف في هذه الزيارة. يمكن تسجيل المريض مرة أخرى وإضافته.' : 'This item is already added in this visit. Register the patient again to add it.')
+                    return
+                  }
+                  toggle(item.id)
+                }}
+                className="mt-0.5"
+              />
               <span className="min-w-0 flex-1 truncate font-semibold text-ink">{itemLabel(item, locale, codeFirst)}</span>
               <span className="shrink-0 font-bold tabular-nums text-scarlet-700">{money(Number(item.price))}</span>
               {active ? <Check className="h-3.5 w-3.5 shrink-0 text-scarlet-700" /> : null}
