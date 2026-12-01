@@ -1023,6 +1023,7 @@ export interface ReceptionVisitItem {
   discount_amount?: number
   net_price?: number
   patient_amount?: number
+  paid_amount?: number
   insurance_amount?: number
   quantity: number
   reference_id?: number | null

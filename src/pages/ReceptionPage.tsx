@@ -16,7 +16,6 @@ import {
   FileBarChart,
   FlaskConical,
   Lock,
-  MoreHorizontal,
   Pencil,
   Percent,
   Play,
@@ -171,10 +170,10 @@ const splitName = (name: string): [string, string] => {
   const first = parts.shift() ?? ''
   return [first, parts.join(' ') || first]
 }
-const newPaymentRow = (methodId = ''): PaymentRow => ({
+const newPaymentRow = (methodId = '', amount = ''): PaymentRow => ({
   key: `pay-${Date.now()}-${Math.random().toString(36).slice(2)}`,
   payment_method_id: methodId,
-  amount: '',
+  amount,
 })
 const resolvedPaymentRowsFn = (rows: PaymentRow[], target: number): PaymentRow[] =>
   rows.length === 1 ? [{ ...rows[0], amount: target.toFixed(2) }] : rows
@@ -242,7 +241,7 @@ export function ReceptionPage() {
   })
 
   const [shiftForm, setShiftForm] = useState({ opening_balance: '', notes: '' })
-  const [catalogKind, setCatalogKind] = useState<CatalogKind>('services')
+  const [catalogKind] = useState<CatalogKind>('services')
   const [catalogForm, setCatalogForm] = useState<CatalogForm>(emptyCatalog)
   const [catalogOpen, setCatalogOpen] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<ItemTarget | null>(null)
@@ -604,7 +603,11 @@ export function ReceptionPage() {
     const price = item.is_price_variable ? (draftPrices[item.key] ?? item.price) : item.price
     return sum + price * quantity
   }, 0))
-  const paymentTarget = actionTarget ? moneyNumber(Number(actionTarget.visit.patient_amount ?? actionTarget.visit.amount ?? 0)) : 0
+  const paymentTarget = actionTarget
+    ? actionTarget.item
+      ? moneyNumber(Math.max(0, Number(actionTarget.item.patient_amount || 0) - Number(actionTarget.item.paid_amount || 0)))
+      : moneyNumber(Number(actionTarget.visit.patient_amount ?? actionTarget.visit.amount ?? 0))
+    : 0
   const resolvedPaymentRows = resolvedPaymentRowsFn(paymentRows, paymentTarget)
   const paidTotal = moneyNumber(resolvedPaymentRows.reduce((sum, row) => sum + (Number(row.amount) || 0), 0))
 
@@ -615,7 +618,13 @@ export function ReceptionPage() {
     if (addKind === 'lab') setLabIds((current) => toggleId(current, id))
     if (addKind === 'radiology') setStudyIds((current) => toggleId(current, id))
   }
+  const assignedCatalogIds = new Set(
+    assignedItems
+      .filter(({ item }) => item.type === (addKind === 'service' ? 'service' : addKind === 'lab' ? 'lab' : 'radiology'))
+      .map(({ item }) => Number(item.reference_id)),
+  )
   const filteredCatalog = catalogItems.filter((item) => {
+    if (assignedCatalogIds.has(item.id)) return false
     const needle = addSearch.trim().toLowerCase()
     return ! needle || `${item.name_ar} ${item.name_en ?? ''} ${item.code ?? ''}`.toLowerCase().includes(needle)
   })
@@ -835,6 +844,28 @@ export function ReceptionPage() {
     onError: (error) => toast.error(parseApiError(error).message),
   })
 
+  const paySectionMutation = useMutation({
+    mutationFn: async (kind: AddKind) => {
+      const unpaid = assignedItems.filter(({ item }) => item.type === kind && Number(item.paid_amount || 0) < Number(item.patient_amount || 0) - 0.01)
+      if (!unpaid.length) throw new Error('No unpaid items')
+      const methodId = methods[0]?.id
+      if (!methodId) throw new Error('No payment method')
+      for (const { item, visit } of unpaid) {
+        const remaining = Math.max(0, Number(item.patient_amount || 0) - Number(item.paid_amount || 0))
+        if (remaining <= 0.01) continue
+        await api.post(`/reception/visits/${visit.id}/payments`, {
+          item_id: item.id,
+          payments: [{ payment_method_id: methodId, amount: remaining }],
+        })
+      }
+    },
+    onSuccess: () => {
+      invalidateReception()
+      toast.success(locale === 'ar' ? 'تم السداد' : 'Payments collected')
+    },
+    onError: (error) => toast.error(parseApiError(error).message),
+  })
+
   const registerMutation = useMutation({
     mutationFn: async () => {
       const { data } = await api.post<ApiEnvelope<ReceptionVisit>>('/reception/visits', {
@@ -921,6 +952,7 @@ export function ReceptionPage() {
       const { data } = await api.post<ApiEnvelope<ReceptionVisit>>(
         `/reception/visits/${actionTarget.visit.id}/payments`,
         {
+          item_id: actionTarget.item?.id,
           payments: resolvedPaymentRows
             .filter((row) => Number(row.amount) > 0)
             .map((row) => ({
@@ -1158,12 +1190,6 @@ export function ReceptionPage() {
     window.open(`/display/${currentUser.branch_id}`, '_blank', 'noopener,noreferrer')
   }
 
-  const openCatalog = (kind: CatalogKind) => {
-    setCatalogKind(kind)
-    setCatalogForm(emptyCatalog)
-    setCatalogOpen(true)
-  }
-
   const openAction = (target: ItemTarget, mode: ActionMode) => {
     setActionTarget({ ...target, mode })
     setActionForm({
@@ -1177,13 +1203,14 @@ export function ReceptionPage() {
 
     if (mode === 'payment') {
       const existing = target.visit.payments ?? []
+      const itemRemaining = Math.max(0, Number(target.item.patient_amount || 0) - Number(target.item.paid_amount || 0))
       setPaymentRows(existing.length > 0
         ? existing.map((payment) => ({
           key: `pay-${Date.now()}-${Math.random().toString(36).slice(2)}`,
           payment_method_id: String(methods.find((method) => method.code === payment.code)?.id ?? ''),
           amount: String(payment.amount),
         }))
-        : [newPaymentRow(methods[0] ? String(methods[0].id) : '')])
+        : [newPaymentRow(methods[0] ? String(methods[0].id) : '', itemRemaining > 0 ? String(itemRemaining) : '')])
       setPrintAfterCharge(false)
     }
   }
@@ -1276,6 +1303,19 @@ export function ReceptionPage() {
             <Icon className="h-5 w-5 text-scarlet-700" />
             <h3 className="text-sm font-extrabold text-ink">{label}</h3>
             <Badge tone="neutral">{sectionItems.length}</Badge>
+            <span className="text-xs font-bold tabular-nums text-scarlet-700">
+              {moneyNumber(sectionItems.reduce((sum, { item }) => sum + Number(item.net_price ?? item.price), 0))}
+            </span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => paySectionMutation.mutate(kind)}
+              disabled={paySectionMutation.isPending || !sectionItems.some(({ item }) => Number(item.paid_amount || 0) < Number(item.patient_amount || 0) - 0.01)}
+              title={locale === 'ar' ? 'سداد كل العناصر غير المسددة في هذا القسم' : 'Pay all unpaid items in this section'}
+            >
+              <Wallet className="h-4 w-4" />
+            </Button>
           </div>
           <div className="flex items-center gap-2">
             <Button
@@ -1294,9 +1334,10 @@ export function ReceptionPage() {
               variant="outline"
               onClick={() => openAdd(kind)}
               disabled={! shiftOpen || ! selectedDepartment?.is_open}
+              title={locale === 'ar' ? 'إضافة' : 'Add'}
             >
-              <Plus className="h-4 w-4" />
-              {locale === 'ar' ? 'إضافة' : 'Add'}
+              {kind === 'service' ? <Stethoscope className="h-4 w-4" /> : kind === 'lab' ? <FlaskConical className="h-4 w-4" /> : <ScanLine className="h-4 w-4" />}
+              <Plus className="h-3 w-3" />
             </Button>
           </div>
         </div>
@@ -1309,10 +1350,11 @@ export function ReceptionPage() {
           ) : sectionItems.map(({ item, visit }) => {
             const editable = canEditVisit(visit)
             const due = moneyNumber(visitPatientAmount(visit) - visitPaidAmount(visit))
-            const paid = due <= 0.01
+            const itemPaid = Number(item.paid_amount || 0) >= Number(item.patient_amount || 0) - 0.01
+            const paid = itemPaid || due <= 0.01
             const nurseNames = item.nurse_names ?? (item.nurse_name ? [item.nurse_name] : [])
             return (
-              <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
+              <div key={item.id} className={`flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 ${paid ? 'bg-success-50' : ''}`}>
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-extrabold text-ink">{itemLabel(item, locale, kind === 'lab')}</p>
                   <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-muted">
@@ -1372,7 +1414,7 @@ export function ReceptionPage() {
                       Percent,
                     )
                   ) : null}
-                  {editable ? (
+                  {editable && !paid ? (
                     actionButton(
                       locale === 'ar' ? 'السداد' : 'Collect payment',
                       () => openAction({ item, visit }, 'payment'),
@@ -2486,13 +2528,7 @@ export function ReceptionPage() {
               {ActiveSectionIcon ? <ActiveSectionIcon className="h-4 w-4 text-scarlet-700" /> : null}
               {locale === 'ar' ? 'اختر من القائمة' : 'Choose from catalog'}
             </div>
-            <Button type="button" variant="ghost" size="sm" onClick={() => openCatalog(
-              addKind === 'service' ? 'services' : addKind === 'lab' ? 'lab-tests' : 'radiology-studies'
-            )}>
-              <MoreHorizontal className="h-3.5 w-3.5" />
-              {locale === 'ar' ? 'المزيد' : 'More'}
-            </Button>
-          </div>
+                      </div>
 
           <div className="relative">
             <Search className="pointer-events-none absolute inset-y-0 start-3 my-auto h-3.5 w-3.5 text-ink-subtle" />
