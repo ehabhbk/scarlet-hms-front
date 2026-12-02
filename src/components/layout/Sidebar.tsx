@@ -7,6 +7,7 @@ import {
   BarChart3,
   BedDouble,
   BookOpen,
+  CalendarClock,
   CalendarDays,
   ChevronDown,
   ChevronLeft,
@@ -141,6 +142,7 @@ function useNavSections(): NavSection[] {
           icon: BarChart3,
           children: [
             { to: '/reports', label: 'nav.reportsOverview', icon: BarChart3, end: true },
+            { to: '/reports/shifts', label: 'nav.shiftReports', icon: CalendarClock, end: true },
             ...(canViewAudit ? [{ to: '/audit', label: 'nav.audit', icon: ScrollText, end: true }] : []),
           ],
         },

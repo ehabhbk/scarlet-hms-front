@@ -44,6 +44,7 @@ import { PharmacyPage } from '@/pages/PharmacyPage'
 import { RadiologyPage } from '@/pages/RadiologyPage'
 import { RadiologyDevicesPage } from '@/pages/RadiologyDevicesPage'
 import { ReportsPage } from '@/pages/ReportsPage'
+import { ShiftReportsPage } from '@/pages/ShiftReportsPage'
 import { DisplayPage } from '@/pages/DisplayPage'
 import { NotFoundPage } from '@/pages/NotFoundPage'
 
@@ -107,6 +108,7 @@ export default function App() {
           <Route path="/staff" element={guard('users.manage', <StaffPage />)} />
           <Route path="/roles" element={guard('roles.manage', <RolesPage />)} />
           <Route path="/reports" element={guard('dashboard.view', <ReportsPage />)} />
+          <Route path="/reports/shifts" element={guard('dashboard.view', <ShiftReportsPage />)} />
           <Route path="/audit" element={guard('audit.view', <AuditPage />)} />
           <Route path="/accounting" element={<Navigate to="/finance" replace />} />
 
