@@ -52,13 +52,6 @@ type ManageTab = 'service' | 'lab' | 'radiology' | 'pharmacy' | 'classes' | 'cla
 
 const moneyNumber = (value: number) => Math.round(value * 100) / 100
 
-const relationLabels: Record<string, string> = {
-  sister: 'شركة شقيقة',
-  parent: 'شركة أم',
-  subsidiary: 'شركة تابعة',
-  partner: 'شريك',
-}
-
 const claimStatusLabels: Record<string, string> = {
   submitted: 'مقدمة',
   approved: 'معتمدة',
@@ -85,6 +78,12 @@ export function InsurancePage() {
   const [tab, setTab] = useState<'companies' | 'policies' | 'claims'>('companies')
   const [page, setPage] = useState(1)
   const [addOpen, setAddOpen] = useState(false)
+  const [editProvider, setEditProvider] = useState<InsuranceProvider | null>(null)
+  const [optionsProvider, setOptionsProvider] = useState<InsuranceProvider | null>(null)
+  const [relationsProvider, setRelationsProvider] = useState<InsuranceProvider | null>(null)
+  const [subsidiariesProvider, setSubsidiariesProvider] = useState<InsuranceProvider | null>(null)
+  const [showAddRelation, setShowAddRelation] = useState(false)
+  const [showAddSubsidiary, setShowAddSubsidiary] = useState(false)
   const [manageTab, setManageTab] = useState<ManageTab>(
     tabParam && ['service', 'lab', 'radiology', 'pharmacy', 'classes', 'claims', 'subsidiaries', 'relations'].includes(tabParam)
       ? (tabParam as ManageTab)
@@ -104,8 +103,8 @@ export function InsurancePage() {
     patient_share_percent: '0',
     company_share_percent: '100',
   })
-  const [coverageForm, setCoverageForm] = useState<Array<{ category: string; patient_share_percent: string; company_share_percent: string }>>([
-    { category: 'service', patient_share_percent: '0', company_share_percent: '100' },
+  const [providerClassRows, setProviderClassRows] = useState<Array<{ name: string; patient_share_percent: string; company_share_percent: string }>>([
+    { name: '', patient_share_percent: '0', company_share_percent: '100' },
   ])
   const [itemForm, setItemForm] = useState({
     item_id: '',
@@ -113,8 +112,8 @@ export function InsurancePage() {
     patient_share_percent: '',
     company_share_percent: '',
   })
-  const [subsidiaryForm, setSubsidiaryForm] = useState({ name: '', code: '', contact_phone: '' })
-  const [relationForm, setRelationForm] = useState({ related_provider_id: '', relation_type: 'sister', label: '', notes: '', patient_share_percent: '0', company_share_percent: '100' })
+  const [subsidiaryForm, setSubsidiaryForm] = useState({ name: '' })
+  const [relationForm, setRelationForm] = useState({ label: '', patient_share_percent: '0', company_share_percent: '100' })
   const [classForm, setClassForm] = useState({ name: '', patient_share_percent: '0', company_share_percent: '100' })
   const [editingContractItem, setEditingContractItem] = useState<InsuranceContractService | null>(null)
   const [contractItemForm, setContractItemForm] = useState({
@@ -201,14 +200,23 @@ export function InsurancePage() {
     },
     enabled: manageId !== null,
   })
-  const allProvidersQuery = useQuery({
-    queryKey: ['insurance-providers', 'all'],
+  const relationsProviderQuery = useQuery({
+    queryKey: ['insurance-provider', relationsProvider?.id],
     queryFn: async () => {
-      const { data } = await api.get<ApiEnvelope<InsuranceProvider[]>>('/insurance-providers', { params: { per_page: 100 } })
+      const { data } = await api.get<ApiEnvelope<InsuranceProvider>>(`/insurance-providers/${relationsProvider?.id}`)
       return data.data
     },
-    enabled: manageId !== null,
+    enabled: relationsProvider !== null,
   })
+  const subsidiariesProviderQuery = useQuery({
+    queryKey: ['insurance-provider', subsidiariesProvider?.id],
+    queryFn: async () => {
+      const { data } = await api.get<ApiEnvelope<InsuranceProvider>>(`/insurance-providers/${subsidiariesProvider?.id}`)
+      return data.data
+    },
+    enabled: subsidiariesProvider !== null,
+  })
+
   const servicesQuery = useQuery({
     queryKey: ['insurance-catalog', 'services'],
     queryFn: async () => {
@@ -277,20 +285,55 @@ export function InsurancePage() {
         patient_share_percent: Number(providerForm.patient_share_percent || 0),
         company_share_percent: Number(providerForm.company_share_percent || 0),
         is_active: true,
-        coverages: coverageForm.map((coverage) => ({
-          category: coverage.category,
-          patient_share_percent: Number(coverage.patient_share_percent || 0),
-          company_share_percent: Number(coverage.company_share_percent || 100),
-        })),
+        classes: providerClassRows
+          .filter((row) => row.name.trim())
+          .map((row) => ({
+            name: row.name.trim(),
+            patient_share_percent: Number(row.patient_share_percent || 0),
+            company_share_percent: Number(row.company_share_percent || 100),
+          })),
       })
       return data.data
     },
     onSuccess: () => {
       setAddOpen(false)
       setProviderForm({ name: '', contact_phone: '', patient_share_percent: '0', company_share_percent: '100' })
-      setCoverageForm([{ category: 'service', patient_share_percent: '0', company_share_percent: '100' }])
+      setProviderClassRows([{ name: '', patient_share_percent: '0', company_share_percent: '100' }])
       invalidateInsurance()
       toast.success(locale === 'ar' ? 'تمت إضافة شركة التأمين' : 'Insurance company created')
+    },
+    onError: (error) => toast.error(parseApiError(error).message),
+  })
+
+  const updateProviderMutation = useMutation({
+    mutationFn: async () => {
+      if (!editProvider) throw new Error('No provider selected')
+      const { data } = await api.patch<ApiEnvelope<InsuranceProvider>>(`/insurance-providers/${editProvider.id}`, {
+        name: providerForm.name.trim(),
+        contact_phone: providerForm.contact_phone.trim() || null,
+        patient_share_percent: Number(providerForm.patient_share_percent || 0),
+        company_share_percent: Number(providerForm.company_share_percent || 0),
+      })
+      return data.data
+    },
+    onSuccess: () => {
+      setEditProvider(null)
+      setAddOpen(false)
+      setProviderForm({ name: '', contact_phone: '', patient_share_percent: '0', company_share_percent: '100' })
+      setProviderClassRows([{ name: '', patient_share_percent: '0', company_share_percent: '100' }])
+      invalidateInsurance()
+      toast.success(locale === 'ar' ? 'تم تعديل شركة التأمين' : 'Insurance company updated')
+    },
+    onError: (error) => toast.error(parseApiError(error).message),
+  })
+
+  const deleteProviderMutation = useMutation({
+    mutationFn: async (id: number) => {
+      await api.delete(`/insurance-providers/${id}`)
+    },
+    onSuccess: () => {
+      invalidateInsurance()
+      toast.success(locale === 'ar' ? 'تم حذف شركة التأمين' : 'Insurance company deleted')
     },
     onError: (error) => toast.error(parseApiError(error).message),
   })
@@ -328,17 +371,17 @@ export function InsurancePage() {
 
   const addSubsidiaryMutation = useMutation({
     mutationFn: async () => {
-      if (! manageId) throw new Error('No provider selected')
-      const { data } = await api.post<ApiEnvelope<InsuranceSubsidiary>>(`/insurance-providers/${manageId}/subsidiaries`, {
+      const providerId = subsidiariesProvider?.id ?? manageId
+      if (!providerId) throw new Error('No provider selected')
+      const { data } = await api.post<ApiEnvelope<InsuranceSubsidiary>>(`/insurance-providers/${providerId}/subsidiaries`, {
         name: subsidiaryForm.name.trim(),
-        code: subsidiaryForm.code.trim() || null,
-        contact_phone: subsidiaryForm.contact_phone.trim() || null,
         is_active: true,
       })
       return data.data
     },
     onSuccess: () => {
-      setSubsidiaryForm({ name: '', code: '', contact_phone: '' })
+      setSubsidiaryForm({ name: '' })
+      setShowAddSubsidiary(false)
       invalidateInsurance()
       toast.success(locale === 'ar' ? 'تمت إضافة الشركة الفرعية' : 'Subsidiary added')
     },
@@ -358,19 +401,18 @@ export function InsurancePage() {
 
   const addRelationMutation = useMutation({
     mutationFn: async () => {
-      if (! manageId) throw new Error('No provider selected')
-      const { data } = await api.post(`/insurance-providers/${manageId}/relations`, {
-        related_provider_id: relationForm.related_provider_id ? Number(relationForm.related_provider_id) : null,
-        relation_type: relationForm.relation_type,
+      const providerId = relationsProvider?.id ?? manageId
+      if (!providerId) throw new Error('No provider selected')
+      const { data } = await api.post(`/insurance-providers/${providerId}/relations`, {
         label: relationForm.label.trim() || null,
-        notes: relationForm.notes.trim() || null,
         patient_share_percent: Number(relationForm.patient_share_percent || 0),
         company_share_percent: Number(relationForm.company_share_percent || 100),
       })
       return data.data
     },
     onSuccess: () => {
-      setRelationForm({ related_provider_id: '', relation_type: 'sister', label: '', notes: '', patient_share_percent: '0', company_share_percent: '100' })
+      setRelationForm({ label: '', patient_share_percent: '0', company_share_percent: '100' })
+      setShowAddRelation(false)
       invalidateInsurance()
       toast.success(locale === 'ar' ? 'تمت إضافة العلاقة' : 'Relation added')
     },
@@ -480,13 +522,6 @@ export function InsurancePage() {
     onError: (error) => toast.error(parseApiError(error).message),
   })
 
-  const openManage = (id: number) => {
-    navigate(`/insurance/${id}/service`)
-    setManageTab('service')
-    setItemForm({ item_id: '', price: '', patient_share_percent: '', company_share_percent: '' })
-    setSubsidiaryForm({ name: '', code: '', contact_phone: '' })
-    setRelationForm({ related_provider_id: '', relation_type: 'sister', label: '', notes: '', patient_share_percent: '0', company_share_percent: '100' })
-  }
 
   const current = tab === 'companies' ? providersQuery : tab === 'policies' ? policiesQuery : claimsQuery
   const rows = current.data?.rows ?? []
@@ -828,171 +863,119 @@ export function InsurancePage() {
     )
   }
 
-  const renderSubsidiaries = () => {
-    const subsidiaries = provider?.subsidiaries ?? []
-    return (
-      <div className="space-y-4">
-        <div className="rounded-xl border border-line bg-surface-muted/20 p-3">
-          <p className="mb-2 flex items-center gap-2 text-xs font-extrabold text-ink">
-            <Network className="h-4 w-4 text-scarlet-700" />
+  const renderSubsidiariesContent = (subsidiaries: InsuranceSubsidiary[]) => (
+    <div className="space-y-3">
+      {canManage ? (
+        !showAddSubsidiary ? (
+          <Button size="sm" onClick={() => setShowAddSubsidiary(true)}>
+            <Plus className="h-3.5 w-3.5" />
             {locale === 'ar' ? 'إضافة شركة فرعية' : 'Add subsidiary'}
-          </p>
-          <div className="grid gap-2 sm:grid-cols-3">
+          </Button>
+        ) : (
+          <div className="rounded-xl border border-line bg-surface-muted/20 p-3 space-y-2">
             <Field label={locale === 'ar' ? 'اسم الشركة الفرعية' : 'Subsidiary name'}>
-              <Input value={subsidiaryForm.name} onChange={(event) => setSubsidiaryForm({ ...subsidiaryForm, name: event.target.value })} />
+              <Input value={subsidiaryForm.name} onChange={(event) => setSubsidiaryForm({ name: event.target.value })} />
             </Field>
-            <Field label={locale === 'ar' ? 'الرمز' : 'Code'}>
-              <Input value={subsidiaryForm.code} onChange={(event) => setSubsidiaryForm({ ...subsidiaryForm, code: event.target.value })} />
-            </Field>
-            <Field label={locale === 'ar' ? 'رقم الهاتف' : 'Phone'}>
-              <Input value={subsidiaryForm.contact_phone} onChange={(event) => setSubsidiaryForm({ ...subsidiaryForm, contact_phone: event.target.value })} />
-            </Field>
-          </div>
-          <div className="mt-2 flex justify-end">
-            <Button
-              size="sm"
-              onClick={() => addSubsidiaryMutation.mutate()}
-              loading={addSubsidiaryMutation.isPending}
-              disabled={! subsidiaryForm.name.trim()}
-            >
-              <Plus className="h-3.5 w-3.5" />
-              {locale === 'ar' ? 'إضافة' : 'Add'}
-            </Button>
-          </div>
-        </div>
-
-        <div className="space-y-2">
-          {subsidiaries.length === 0 ? (
-            <p className="rounded-xl border border-line px-4 py-8 text-center text-sm text-ink-muted">
-              {locale === 'ar' ? 'لا توجد شركات فرعية.' : 'No subsidiaries.'}
-            </p>
-          ) : subsidiaries.map((subsidiary) => (
-            <div key={subsidiary.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line p-3">
-              <div>
-                <p className="text-sm font-extrabold text-ink">{subsidiary.name}</p>
-                <p className="mt-0.5 flex items-center gap-2 text-xs text-ink-muted">
-                  {subsidiary.code ? <span className="font-mono">{subsidiary.code}</span> : null}
-                  {subsidiary.contact_phone ? <span className="flex items-center gap-1"><Phone className="h-3 w-3" />{subsidiary.contact_phone}</span> : null}
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <Badge tone={subsidiary.is_active ? 'success' : 'neutral'} dot>
-                  {subsidiary.is_active ? (locale === 'ar' ? 'نشطة' : 'Active') : (locale === 'ar' ? 'متوقفة' : 'Inactive')}
-                </Badge>
-                {canManage ? (
-                  <Button variant="ghost" size="icon" onClick={() => deleteSubsidiaryMutation.mutate(subsidiary)}>
-                    <Trash2 className="h-4 w-4 text-danger-600" />
-                  </Button>
-                ) : null}
-              </div>
+            <div className="flex justify-end gap-2">
+              <Button size="sm" variant="outline" onClick={() => { setShowAddSubsidiary(false); setSubsidiaryForm({ name: '' }) }}>{locale === 'ar' ? 'إلغاء' : 'Cancel'}</Button>
+              <Button size="sm" onClick={() => addSubsidiaryMutation.mutate()} loading={addSubsidiaryMutation.isPending} disabled={!subsidiaryForm.name.trim()}>
+                <Check className="h-3.5 w-3.5" />
+                {locale === 'ar' ? 'إضافة' : 'Add'}
+              </Button>
             </div>
-          ))}
-        </div>
-      </div>
-    )
-  }
+          </div>
+        )
+      ) : null}
 
-  const renderRelations = () => {
-    const relations = provider?.relations ?? []
-    const otherProviders = (allProvidersQuery.data ?? []).filter((item) => item.id !== manageId)
-    return (
-      <div className="space-y-4">
-        <div className="rounded-xl border border-line bg-surface-muted/20 p-3">
-          <p className="mb-2 flex items-center gap-2 text-xs font-extrabold text-ink">
-            <Network className="h-4 w-4 text-scarlet-700" />
-            {locale === 'ar' ? 'إضافة علاقة' : 'Add relation'}
+      <div className="space-y-2">
+        {subsidiaries.length === 0 ? (
+          <p className="rounded-xl border border-line px-4 py-8 text-center text-sm text-ink-muted">
+            {locale === 'ar' ? 'لا توجد شركات فرعية.' : 'No subsidiaries.'}
           </p>
-          <div className="grid gap-2 sm:grid-cols-3">
-            <Field label={locale === 'ar' ? 'اسم العلاقة' : 'Relation label'}>
+        ) : subsidiaries.map((subsidiary) => (
+          <div key={subsidiary.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line p-3">
+            <p className="text-sm font-extrabold text-ink">{subsidiary.name}</p>
+            {canManage ? (
+              <Button variant="ghost" size="icon" onClick={() => deleteSubsidiaryMutation.mutate(subsidiary)}>
+                <Trash2 className="h-4 w-4 text-danger-600" />
+              </Button>
+            ) : null}
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+
+  const renderRelationsContent = (relations: NonNullable<InsuranceProvider['relations']>) => (
+    <div className="space-y-3">
+      {canManage ? (
+        !showAddRelation ? (
+          <Button size="sm" onClick={() => setShowAddRelation(true)}>
+            <Plus className="h-3.5 w-3.5" />
+            {locale === 'ar' ? 'إضافة علاقة' : 'Add relation'}
+          </Button>
+        ) : (
+          <div className="rounded-xl border border-line bg-surface-muted/20 p-3 space-y-2">
+            <Field label={locale === 'ar' ? 'العلاقة' : 'Relation'}>
               <Input
                 value={relationForm.label}
-                placeholder={locale === 'ar' ? 'مثال: أم-أب، ابن-زوجة' : 'e.g. mother-father, son-wife'}
+                placeholder={locale === 'ar' ? 'مثال: أم' : 'e.g. Mother'}
                 onChange={(event) => setRelationForm({ ...relationForm, label: event.target.value })}
               />
             </Field>
-            <Field label={locale === 'ar' ? 'الشركة المرتبطة (اختياري)' : 'Related company (optional)'}>
-              <Select
-                value={relationForm.related_provider_id}
-                onChange={(event) => setRelationForm({ ...relationForm, related_provider_id: event.target.value })}
-              >
-                <option value="">{locale === 'ar' ? 'اختر شركة' : 'Choose company'}</option>
-                {otherProviders.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-              </Select>
-            </Field>
-            <Field label={locale === 'ar' ? 'نوع العلاقة' : 'Relation type'}>
-              <Select
-                value={relationForm.relation_type}
-                onChange={(event) => setRelationForm({ ...relationForm, relation_type: event.target.value })}
-              >
-                {Object.entries(relationLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-              </Select>
-            </Field>
-            <Field label={locale === 'ar' ? 'ملاحظات' : 'Notes'}>
-              <Input value={relationForm.notes} onChange={(event) => setRelationForm({ ...relationForm, notes: event.target.value })} />
-            </Field>
-            <Field label={locale === 'ar' ? 'تحمل المريض %' : 'Patient share %'}>
-              <Input
-                type="number"
-                min={0}
-                max={100}
-                value={relationForm.patient_share_percent}
-                onChange={(event) => setRelationForm({ ...relationForm, patient_share_percent: event.target.value })}
-              />
-            </Field>
-            <Field label={locale === 'ar' ? 'تحمل الشركة %' : 'Company share %'}>
-              <Input
-                type="number"
-                min={0}
-                max={100}
-                value={relationForm.company_share_percent}
-                onChange={(event) => setRelationForm({ ...relationForm, company_share_percent: event.target.value })}
-              />
-            </Field>
-          </div>
-          <div className="mt-2 flex justify-end">
-            <Button
-              size="sm"
-              onClick={() => addRelationMutation.mutate()}
-              loading={addRelationMutation.isPending}
-              disabled={! relationForm.related_provider_id && ! relationForm.label.trim()}
-            >
-              <Plus className="h-3.5 w-3.5" />
-              {locale === 'ar' ? 'إضافة' : 'Add'}
-            </Button>
-          </div>
-        </div>
-
-        <div className="space-y-2">
-          {relations.length === 0 ? (
-            <p className="rounded-xl border border-line px-4 py-8 text-center text-sm text-ink-muted">
-              {locale === 'ar' ? 'لا توجد علاقات مسجلة.' : 'No relations recorded.'}
-            </p>
-          ) : relations.map((relation) => (
-            <div key={relation.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line p-3">
-              <div>
-                <p className="text-sm font-extrabold text-ink">
-                  {relation.label || relation.related_provider?.name || `#${relation.related_provider_id}`}
-                </p>
-                <p className="mt-0.5 text-xs text-ink-muted">
-                  {relationLabels[relation.relation_type] ?? relation.relation_type}
-                  {' · '}
-                  {locale === 'ar'
-                    ? `المريض ${Number(relation.patient_share_percent ?? 0)}% · الشركة ${Number(relation.company_share_percent ?? 0)}%`
-                    : `Patient ${Number(relation.patient_share_percent ?? 0)}% · Company ${Number(relation.company_share_percent ?? 0)}%`}
-                  {relation.notes ? ` · ${relation.notes}` : ''}
-                </p>
-              </div>
-              {canManage ? (
-                <Button variant="ghost" size="icon" onClick={() => deleteRelationMutation.mutate(relation.id)}>
-                  <Trash2 className="h-4 w-4 text-danger-600" />
-                </Button>
-              ) : null}
+            <div className="grid gap-2 sm:grid-cols-2">
+              <Field label={locale === 'ar' ? 'تحمل المريض %' : 'Patient share %'}>
+                <Input type="number" min={0} max={100} value={relationForm.patient_share_percent}
+                  onChange={(event) => {
+                    const v = event.target.value
+                    setRelationForm({ ...relationForm, patient_share_percent: v, company_share_percent: v === '' ? '' : String(moneyNumber(100 - Number(v))) })
+                  }} />
+              </Field>
+              <Field label={locale === 'ar' ? 'تحمل الشركة %' : 'Company share %'}>
+                <Input type="number" min={0} max={100} value={relationForm.company_share_percent}
+                  onChange={(event) => {
+                    const v = event.target.value
+                    setRelationForm({ ...relationForm, company_share_percent: v, patient_share_percent: v === '' ? '' : String(moneyNumber(100 - Number(v))) })
+                  }} />
+              </Field>
             </div>
-          ))}
-        </div>
+            <div className="flex justify-end gap-2">
+              <Button size="sm" variant="outline" onClick={() => { setShowAddRelation(false); setRelationForm({ label: '', patient_share_percent: '0', company_share_percent: '100' }) }}>{locale === 'ar' ? 'إلغاء' : 'Cancel'}</Button>
+              <Button size="sm" onClick={() => addRelationMutation.mutate()} loading={addRelationMutation.isPending}
+                disabled={!relationForm.label.trim() || Math.abs(Number(relationForm.patient_share_percent || 0) + Number(relationForm.company_share_percent || 0) - 100) > 0.01}>
+                <Check className="h-3.5 w-3.5" />
+                {locale === 'ar' ? 'إضافة' : 'Add'}
+              </Button>
+            </div>
+          </div>
+        )
+      ) : null}
+
+      <div className="space-y-2">
+        {relations.length === 0 ? (
+          <p className="rounded-xl border border-line px-4 py-8 text-center text-sm text-ink-muted">
+            {locale === 'ar' ? 'لا توجد علاقات مسجلة.' : 'No relations recorded.'}
+          </p>
+        ) : relations.map((relation) => (
+          <div key={relation.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line p-3">
+            <div>
+              <p className="text-sm font-extrabold text-ink">{relation.label || relation.related_provider?.name || relation.relation_type}</p>
+              <p className="mt-0.5 text-xs text-ink-muted">
+                {locale === 'ar'
+                  ? `المريض ${Number(relation.patient_share_percent ?? 0)}% · الشركة ${Number(relation.company_share_percent ?? 0)}%`
+                  : `Patient ${Number(relation.patient_share_percent ?? 0)}% · Company ${Number(relation.company_share_percent ?? 0)}%`}
+              </p>
+            </div>
+            {canManage ? (
+              <Button variant="ghost" size="icon" onClick={() => deleteRelationMutation.mutate(relation.id)}>
+                <Trash2 className="h-4 w-4 text-danger-600" />
+              </Button>
+            ) : null}
+          </div>
+        ))}
       </div>
-    )
-  }
+    </div>
+  )
 
   return (
     <div>
@@ -1000,7 +983,7 @@ export function InsurancePage() {
         title={t('nav.insurance')}
         subtitle={locale === 'ar' ? 'إدارة شركات التأمين والعقود والمطالبات والعلاقات' : 'Manage insurance companies, contracts, claims and relations'}
         actions={canManage ? (
-          <Button onClick={() => setAddOpen(true)}>
+          <Button onClick={() => { setEditProvider(null); setProviderForm({ name: '', contact_phone: '', patient_share_percent: '0', company_share_percent: '100' }); setProviderClassRows([{ name: '', patient_share_percent: '0', company_share_percent: '100' }]); setAddOpen(true) }}>
             <Plus className="h-4 w-4" />
             {locale === 'ar' ? 'إضافة شركة' : 'Add company'}
           </Button>
@@ -1027,47 +1010,83 @@ export function InsurancePage() {
                 icon={Shield}
                 title={locale === 'ar' ? 'لا توجد شركات تأمين' : 'No insurance companies'}
                 description={locale === 'ar' ? 'أضف أول شركة تأمين للبدء في إدارة العقود والمطالبات.' : 'Add your first insurance company to manage contracts and claims.'}
-                action={canManage ? <Button onClick={() => setAddOpen(true)}><Plus className="h-4 w-4" />{locale === 'ar' ? 'إضافة شركة' : 'Add company'}</Button> : undefined}
+                action={canManage ? <Button onClick={() => { setEditProvider(null); setProviderForm({ name: '', contact_phone: '', patient_share_percent: '0', company_share_percent: '100' }); setProviderClassRows([{ name: '', patient_share_percent: '0', company_share_percent: '100' }]); setAddOpen(true) }}><Plus className="h-4 w-4" />{locale === 'ar' ? 'إضافة شركة' : 'Add company'}</Button> : undefined}
               />
             </div>
           ) : (
             <>
               <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                 {providers.map((item) => (
-                  <button
+                  <div
                     key={item.id}
-                    type="button"
-                    onClick={() => openManage(item.id)}
                     className="group rounded-2xl border border-line bg-surface p-4 text-start transition hover:border-scarlet-300 hover:shadow-sm"
                   >
                     <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
+                      <button type="button" className="min-w-0 flex-1 text-start" onClick={() => setOptionsProvider(item)}>
                         <p className="truncate text-base font-extrabold text-ink">{item.name}</p>
                         <p className="mt-0.5 font-mono text-[11px] text-ink-subtle">{item.code}</p>
+                      </button>
+                      <div className="flex items-center gap-1">
+                        <Badge tone={item.is_active ? 'success' : 'neutral'} dot>
+                          {item.is_active ? (locale === 'ar' ? 'نشطة' : 'Active') : (locale === 'ar' ? 'متوقفة' : 'Inactive')}
+                        </Badge>
+                        {canManage ? (
+                          <>
+                            <button
+                              type="button"
+                              className="rounded-lg p-1.5 text-scarlet-700 hover:bg-scarlet-50"
+                              title={locale === 'ar' ? 'تعديل' : 'Edit'}
+                              onClick={() => {
+                                setEditProvider(item)
+                                setProviderForm({
+                                  name: item.name ?? '',
+                                  contact_phone: item.contact_phone ?? '',
+                                  patient_share_percent: String(item.patient_share_percent ?? 0),
+                                  company_share_percent: String(item.company_share_percent ?? item.coverage_percent ?? 100),
+                                })
+                                setProviderClassRows([{ name: '', patient_share_percent: '0', company_share_percent: '100' }])
+                                setAddOpen(true)
+                              }}
+                            >
+                              <Pencil className="h-4 w-4" />
+                            </button>
+                            <button
+                              type="button"
+                              className="rounded-lg p-1.5 text-danger-600 hover:bg-danger-50"
+                              title={locale === 'ar' ? 'حذف' : 'Delete'}
+                              onClick={() => {
+                                if (window.confirm(locale === 'ar' ? `حذف شركة ${item.name}؟` : `Delete ${item.name}?`)) {
+                                  deleteProviderMutation.mutate(item.id)
+                                }
+                              }}
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          </>
+                        ) : null}
                       </div>
-                      <Badge tone={item.is_active ? 'success' : 'neutral'} dot>
-                        {item.is_active ? (locale === 'ar' ? 'نشطة' : 'Active') : (locale === 'ar' ? 'متوقفة' : 'Inactive')}
-                      </Badge>
                     </div>
-                    <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
-                      <div className="rounded-xl bg-surface-muted/60 p-2">
-                        <p className="text-[10px] font-bold text-ink-subtle">{locale === 'ar' ? 'تحمل المريض' : 'Patient share'}</p>
-                        <p className="mt-0.5 text-sm font-extrabold tabular-nums text-ink">{Number(item.patient_share_percent ?? 0)}%</p>
+                    <button type="button" className="mt-3 w-full text-start" onClick={() => setOptionsProvider(item)}>
+                      <div className="grid grid-cols-2 gap-2 text-xs">
+                        <div className="rounded-xl bg-surface-muted/60 p-2">
+                          <p className="text-[10px] font-bold text-ink-subtle">{locale === 'ar' ? 'تحمل المريض' : 'Patient share'}</p>
+                          <p className="mt-0.5 text-sm font-extrabold tabular-nums text-ink">{Number(item.patient_share_percent ?? 0)}%</p>
+                        </div>
+                        <div className="rounded-xl bg-surface-muted/60 p-2">
+                          <p className="text-[10px] font-bold text-ink-subtle">{locale === 'ar' ? 'تحمل الشركة' : 'Company share'}</p>
+                          <p className="mt-0.5 text-sm font-extrabold tabular-nums text-ink">{Number(item.company_share_percent ?? item.coverage_percent ?? 0)}%</p>
+                        </div>
                       </div>
-                      <div className="rounded-xl bg-surface-muted/60 p-2">
-                        <p className="text-[10px] font-bold text-ink-subtle">{locale === 'ar' ? 'تحمل الشركة' : 'Company share'}</p>
-                        <p className="mt-0.5 text-sm font-extrabold tabular-nums text-ink">{Number(item.company_share_percent ?? item.coverage_percent ?? 0)}%</p>
+                      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-muted">
+                        <span className="flex items-center gap-1"><Phone className="h-3 w-3" />{item.contact_phone ?? '—'}</span>
+                        <span className="flex items-center gap-2">
+                          <span className="flex items-center gap-1"><FileText className="h-3 w-3" />{item.contracts_count ?? 0}</span>
+                          <span className="flex items-center gap-1"><ReceiptText className="h-3 w-3" />{item.claims_count ?? 0}</span>
+                          <span className="flex items-center gap-1"><Network className="h-3 w-3" />{item.subsidiaries_count ?? 0}</span>
+                        </span>
                       </div>
-                    </div>
-                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-muted">
-                      <span className="flex items-center gap-1"><Phone className="h-3 w-3" />{item.contact_phone ?? '—'}</span>
-                      <span className="flex items-center gap-2">
-                        <span className="flex items-center gap-1"><FileText className="h-3 w-3" />{item.contracts_count ?? 0}</span>
-                        <span className="flex items-center gap-1"><ReceiptText className="h-3 w-3" />{item.claims_count ?? 0}</span>
-                        <span className="flex items-center gap-1"><Network className="h-3 w-3" />{item.subsidiaries_count ?? 0}</span>
-                      </span>
-                    </div>
-                  </button>
+                    </button>
+                  </div>
                 ))}
               </div>
               {pagination ? (
@@ -1120,14 +1139,14 @@ export function InsurancePage() {
 
       <Modal
         open={addOpen}
-        onClose={() => setAddOpen(false)}
-        title={locale === 'ar' ? 'إضافة شركة تأمين' : 'Add insurance company'}
+        onClose={() => { setAddOpen(false); setEditProvider(null) }}
+        title={editProvider ? (locale === 'ar' ? 'تعديل شركة التأمين' : 'Edit insurance company') : (locale === 'ar' ? 'إضافة شركة تأمين' : 'Add insurance company')}
         footer={
           <>
-            <Button variant="outline" onClick={() => setAddOpen(false)}>{locale === 'ar' ? 'إلغاء' : 'Cancel'}</Button>
+            <Button variant="outline" onClick={() => { setAddOpen(false); setEditProvider(null) }}>{locale === 'ar' ? 'إلغاء' : 'Cancel'}</Button>
             <Button
-              onClick={() => createProviderMutation.mutate()}
-              loading={createProviderMutation.isPending}
+              onClick={() => editProvider ? updateProviderMutation.mutate() : createProviderMutation.mutate()}
+              loading={editProvider ? updateProviderMutation.isPending : createProviderMutation.isPending}
               disabled={
                 ! providerForm.name.trim()
                 || Math.abs(Number(providerForm.patient_share_percent || 0) + Number(providerForm.company_share_percent || 0) - 100) > 0.01
@@ -1183,54 +1202,58 @@ export function InsurancePage() {
           </p>
         </div>
 
-        <div className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-xs font-extrabold text-ink">
-              {locale === 'ar' ? 'تغطيات حسب الفئة' : 'Coverages by category'}
-            </p>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => setCoverageForm([...coverageForm, { category: 'service', patient_share_percent: '0', company_share_percent: '100' }])}
-            >
-              <Plus className="h-3.5 w-3.5" />
-              {locale === 'ar' ? 'إضافة تغطية' : 'Add coverage'}
-            </Button>
-          </div>
-          {coverageForm.map((coverage, index) => (
-            <div key={index} className="grid gap-2 rounded-xl border border-line p-3 sm:grid-cols-3">
-              <Field label={locale === 'ar' ? 'الفئة' : 'Category'}>
-                <Select
-                  value={coverage.category}
-                  onChange={(event) => setCoverageForm(coverageForm.map((row, rowIndex) => (rowIndex === index ? { ...row, category: event.target.value } : row)))}
-                >
-                  <option value="service">{locale === 'ar' ? 'خدمة' : 'Service'}</option>
-                  <option value="lab">{locale === 'ar' ? 'مختبر' : 'Laboratory'}</option>
-                  <option value="radiology">{locale === 'ar' ? 'أشعة' : 'Radiology'}</option>
-                  <option value="pharmacy">{locale === 'ar' ? 'صيدلية' : 'Pharmacy'}</option>
-                </Select>
-              </Field>
-              <Field label={locale === 'ar' ? 'تحمل المريض %' : 'Patient share %'}>
-                <Input
-                  type="number"
-                  min={0}
-                  max={100}
-                  value={coverage.patient_share_percent}
-                  onChange={(event) => setCoverageForm(coverageForm.map((row, rowIndex) => (rowIndex === index ? { ...row, patient_share_percent: event.target.value } : row)))}
-                />
-              </Field>
-              <Field label={locale === 'ar' ? 'تحمل الشركة %' : 'Company share %'}>
-                <Input
-                  type="number"
-                  min={0}
-                  max={100}
-                  value={coverage.company_share_percent}
-                  onChange={(event) => setCoverageForm(coverageForm.map((row, rowIndex) => (rowIndex === index ? { ...row, company_share_percent: event.target.value } : row)))}
-                />
-              </Field>
+        {!editProvider ? (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-extrabold text-ink">
+                {locale === 'ar' ? 'الفئات (مثال: A, B)' : 'Classes (e.g. A, B)'}
+              </p>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setProviderClassRows([...providerClassRows, { name: '', patient_share_percent: '0', company_share_percent: '100' }])}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {locale === 'ar' ? 'إضافة فئة' : 'Add class'}
+              </Button>
             </div>
-          ))}
-        </div>
+            {providerClassRows.map((row, index) => (
+              <div key={index} className="grid gap-2 rounded-xl border border-line p-3 sm:grid-cols-3">
+                <Field label={locale === 'ar' ? 'الفئة' : 'Class'}>
+                  <Input
+                    value={row.name}
+                    placeholder={locale === 'ar' ? 'مثال: A' : 'e.g. A'}
+                    onChange={(event) => setProviderClassRows(providerClassRows.map((r, i) => (i === index ? { ...r, name: event.target.value } : r)))}
+                  />
+                </Field>
+                <Field label={locale === 'ar' ? 'تحمل المريض %' : 'Patient share %'}>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={row.patient_share_percent}
+                    onChange={(event) => {
+                      const v = event.target.value
+                      setProviderClassRows(providerClassRows.map((r, i) => (i === index ? { ...r, patient_share_percent: v, company_share_percent: v === '' ? '' : String(moneyNumber(100 - Number(v))) } : r)))
+                    }}
+                  />
+                </Field>
+                <Field label={locale === 'ar' ? 'تحمل الشركة %' : 'Company share %'}>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={row.company_share_percent}
+                    onChange={(event) => {
+                      const v = event.target.value
+                      setProviderClassRows(providerClassRows.map((r, i) => (i === index ? { ...r, company_share_percent: v, patient_share_percent: v === '' ? '' : String(moneyNumber(100 - Number(v))) } : r)))
+                    }}
+                  />
+                </Field>
+              </div>
+            ))}
+          </div>
+        ) : null}
       </Modal>
 
       {manageId !== null ? (
@@ -1278,6 +1301,16 @@ export function InsurancePage() {
                   value={manageTab}
                   onChange={(value) => {
                     const next = value as ManageTab
+                    if (next === 'subsidiaries') {
+                      setSubsidiariesProvider(provider ?? ({ id: manageId } as InsuranceProvider))
+                      setShowAddSubsidiary(false)
+                      return
+                    }
+                    if (next === 'relations') {
+                      setRelationsProvider(provider ?? ({ id: manageId } as InsuranceProvider))
+                      setShowAddRelation(false)
+                      return
+                    }
                     setManageTab(next)
                     if (manageId) navigate(`/insurance/${manageId}/${next}`, { replace: true })
                     if (value === 'claims') setClaimExportOpen(true)
@@ -1290,8 +1323,6 @@ export function InsurancePage() {
                 {manageTab === 'pharmacy' ? renderContractSection('pharmacy') : null}
                 {manageTab === 'classes' ? renderClasses() : null}
                 {manageTab === 'claims' ? renderClaims() : null}
-                {manageTab === 'subsidiaries' ? renderSubsidiaries() : null}
-                {manageTab === 'relations' ? renderRelations() : null}
               </div>
             ) : null}
           </div>
@@ -1328,6 +1359,51 @@ export function InsurancePage() {
             {locale === 'ar' ? 'نسخ العقد' : 'Copy contract'}
           </Button>
         </div>
+      </Modal>
+
+      <Modal
+        open={Boolean(optionsProvider)}
+        onClose={() => setOptionsProvider(null)}
+        title={optionsProvider?.name ?? (locale === 'ar' ? 'خيارات الشركة' : 'Company options')}
+      >
+        {optionsProvider ? (
+          <div className="grid gap-2 sm:grid-cols-2">
+            <Button variant="outline" className="justify-start" onClick={() => { navigate(`/insurance/${optionsProvider.id}/service`); setOptionsProvider(null) }}>
+              <Building2 className="h-4 w-4" /> {locale === 'ar' ? 'عقود الخدمات' : 'Service contracts'}
+            </Button>
+            <Button variant="outline" className="justify-start" onClick={() => { navigate(`/insurance/${optionsProvider.id}/lab`); setOptionsProvider(null) }}>
+              <FlaskConical className="h-4 w-4" /> {locale === 'ar' ? 'عقود المختبر' : 'Lab contracts'}
+            </Button>
+            <Button variant="outline" className="justify-start" onClick={() => { navigate(`/insurance/${optionsProvider.id}/radiology`); setOptionsProvider(null) }}>
+              <ScanLine className="h-4 w-4" /> {locale === 'ar' ? 'عقود الأشعة' : 'Radiology contracts'}
+            </Button>
+            <Button variant="outline" className="justify-start" onClick={() => { navigate(`/insurance/${optionsProvider.id}/pharmacy`); setOptionsProvider(null) }}>
+              <Pill className="h-4 w-4" /> {locale === 'ar' ? 'عقود الصيدلية' : 'Pharmacy contracts'}
+            </Button>
+            <Button variant="outline" className="justify-start" onClick={() => { setRelationsProvider(optionsProvider); setShowAddRelation(false); setOptionsProvider(null) }}>
+              <Network className="h-4 w-4" /> {locale === 'ar' ? 'العلاقات' : 'Relations'}
+            </Button>
+            <Button variant="outline" className="justify-start" onClick={() => { setSubsidiariesProvider(optionsProvider); setShowAddSubsidiary(false); setOptionsProvider(null) }}>
+              <Network className="h-4 w-4" /> {locale === 'ar' ? 'الشركات الفرعية' : 'Subsidiaries'}
+            </Button>
+          </div>
+        ) : null}
+      </Modal>
+
+      <Modal
+        open={Boolean(relationsProvider)}
+        onClose={() => { setRelationsProvider(null); setShowAddRelation(false) }}
+        title={locale === 'ar' ? `علاقات ${relationsProvider?.name ?? ''}` : `Relations - ${relationsProvider?.name ?? ''}`}
+      >
+        {relationsProviderQuery.isLoading ? <TableSkeleton rows={3} /> : renderRelationsContent(relationsProviderQuery.data?.relations ?? [])}
+      </Modal>
+
+      <Modal
+        open={Boolean(subsidiariesProvider)}
+        onClose={() => { setSubsidiariesProvider(null); setShowAddSubsidiary(false) }}
+        title={locale === 'ar' ? `الشركات الفرعية - ${subsidiariesProvider?.name ?? ''}` : `Subsidiaries - ${subsidiariesProvider?.name ?? ''}`}
+      >
+        {subsidiariesProviderQuery.isLoading ? <TableSkeleton rows={3} /> : renderSubsidiariesContent(subsidiariesProviderQuery.data?.subsidiaries ?? [])}
       </Modal>
 
       <Modal
