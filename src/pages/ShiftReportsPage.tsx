@@ -121,12 +121,19 @@ export function ShiftReportsPage() {
       </tr>`
     }).join('')
 
-    const userRows = byUser.map((u, i) => `<tr>
+    const userRows = byUser.map((u, i) => {
+      const methods = (u.by_payment_method || []).map((m) => {
+        const name = locale === 'ar' ? m.name_ar : (m.name_en || m.name_ar)
+        return `${escapeHtml(name || '-')}: ${escapeHtml(money(m.amount))}`
+      }).join('<br/>')
+      return `<tr>
       <td class="num">${i + 1}</td>
       <td>${escapeHtml(u.name || '-')}</td>
       <td class="num">${formatNumber(Number(u.count || 0), locale)}</td>
       <td class="num"><strong>${escapeHtml(money(u.amount))}</strong></td>
-    </tr>`).join('')
+      <td class="items">${methods || '-'}</td>
+    </tr>`
+    }).join('')
 
     const summaryRows = [
       [t('reports.openingBalance'), totals?.opening_balance],
@@ -170,6 +177,7 @@ export function ShiftReportsPage() {
   tbody tr:nth-child(even){background:#f8fafc;}
   tfoot th{background:#e2e8f0;color:#0f172a;}
   .num{text-align:${locale === 'ar' ? 'left' : 'right'};font-variant-numeric:tabular-nums;white-space:nowrap;}
+  .items{font-size:9px;color:#374151;line-height:1.5;}
   .empty{padding:8px;text-align:center;color:#9ca3af;border:1px dashed #d1d5db;border-radius:6px;margin-bottom:6px;}
   .final table th{width:58%;background:#f8fafc;color:#374151;}
   .final table td{font-weight:700;}
@@ -205,6 +213,26 @@ export function ShiftReportsPage() {
     <div class="kpi"><span class="label">${escapeHtml(t('reports.totalPatientsCount'))}</span><span class="value">${formatNumber(Number(totals?.receipts_count || 0), locale)}</span></div>
     <div class="kpi ${Number(totals?.outstanding || 0) > 0 ? 'red' : 'green'}"><span class="label">${escapeHtml(t('reports.outstanding'))}</span><span class="value">${escapeHtml(money(totals?.outstanding))}</span></div>
   </div>
+
+  <section class="avoid">
+    <h2>${escapeHtml(t('reports.cashiersSummary'))}</h2>
+    ${byUser.length ? `<table>
+      <thead><tr>
+        <th style="width:36px">#</th>
+        <th>${escapeHtml(t('reports.user'))}</th>
+        <th>${escapeHtml(t('reports.count'))}</th>
+        <th>${escapeHtml(t('reports.totalRevenue'))}</th>
+        <th>${escapeHtml(t('reports.paymentMethodsByUser'))}</th>
+      </tr></thead>
+      <tbody>${userRows}</tbody>
+      <tfoot><tr>
+        <th colspan="2">${escapeHtml(locale === 'ar' ? 'الإجمالي' : 'Total')}</th>
+        <th class="num">${formatNumber(byUser.reduce((s, r) => s + Number(r.count || 0), 0), locale)}</th>
+        <th class="num">${escapeHtml(money(byUser.reduce((s, r) => s + Number(r.amount || 0), 0)))}</th>
+        <th></th>
+      </tr></tfoot>
+    </table>` : `<div class="empty">${escapeHtml(t('reports.noUsers'))}</div>`}
+  </section>
 
   <section class="avoid">
     <h2>${escapeHtml(t('reports.doctorNurseEntitlements'))}</h2>
@@ -262,23 +290,7 @@ export function ShiftReportsPage() {
     </table>` : `<div class="empty">${escapeHtml(t('reports.noPayments'))}</div>`}
   </section>
 
-  <section class="avoid">
-    <h2>${escapeHtml(t('reports.cashiersSummary'))}</h2>
-    ${byUser.length ? `<table>
-      <thead><tr>
-        <th style="width:36px">#</th>
-        <th>${escapeHtml(t('reports.user'))}</th>
-        <th>${escapeHtml(t('reports.count'))}</th>
-        <th>${escapeHtml(t('reports.amount'))}</th>
-      </tr></thead>
-      <tbody>${userRows}</tbody>
-      <tfoot><tr>
-        <th colspan="2">${escapeHtml(locale === 'ar' ? 'الإجمالي' : 'Total')}</th>
-        <th class="num">${formatNumber(byUser.reduce((s, r) => s + Number(r.count || 0), 0), locale)}</th>
-        <th class="num">${escapeHtml(money(byUser.reduce((s, r) => s + Number(r.amount || 0), 0)))}</th>
-      </tr></tfoot>
-    </table>` : `<div class="empty">${escapeHtml(t('reports.noUsers'))}</div>`}
-  </section>
+
 
   <section class="avoid final">
     <h2>${escapeHtml(t('reports.financialSummary'))}</h2>
@@ -355,12 +367,72 @@ export function ShiftReportsPage() {
       ) : !summary ? (
         <div className="card py-16 text-center text-sm text-ink-subtle">{t('reports.noShiftSelected')}</div>
       ) : (
-        <div className="space-y-5">
+﻿        <div className="space-y-5">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <StatCard label={t('reports.totalCollected')} value={money(totals?.collected)} icon={CircleDollarSign} tone="success" loading={false} />
             <StatCard label={t('reports.totalNet')} value={money(totals?.net)} icon={TrendingUp} tone="scarlet" loading={false} />
             <StatCard label={t('reports.totalPatientsCount')} value={formatNumber(Number(totals?.receipts_count || 0), locale)} icon={Users} tone="info" loading={false} />
             <StatCard label={t('reports.outstanding')} value={money(totals?.outstanding)} icon={Receipt} tone="warning" loading={false} />
+          </div>
+
+          <div className="card">
+            <div className="flex items-center justify-between border-b border-line px-5 py-4">
+              <div className="flex items-center gap-2">
+                <UserRound className="h-4 w-4 text-scarlet-700" />
+                <h2 className="text-sm font-bold text-ink">{t('reports.cashiersSummary')}</h2>
+              </div>
+              <Badge tone="neutral">{formatNumber(byUser.length, locale)}</Badge>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="bg-surface-muted text-[10px] uppercase tracking-wide text-ink-muted">
+                    <th className="px-4 py-2.5 text-start font-bold">#</th>
+                    <th className="px-4 py-2.5 text-start font-bold">{t('reports.user')}</th>
+                    <th className="px-4 py-2.5 text-end font-bold">{t('reports.count')}</th>
+                    <th className="px-4 py-2.5 text-end font-bold">{t('reports.totalRevenue')}</th>
+                    <th className="px-4 py-2.5 text-start font-bold">{t('reports.paymentMethodsByUser')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {byUser.length ? byUser.map((u, i) => (
+                    <tr key={u.id ?? u.username ?? u.name} className="border-t border-line align-top">
+                      <td className="px-4 py-2.5 text-xs text-ink-subtle">{i + 1}</td>
+                      <td className="px-4 py-2.5 text-xs font-semibold text-ink">{u.name || '—'}</td>
+                      <td className="px-4 py-2.5 text-end text-xs font-bold text-ink">{formatNumber(Number(u.count || 0), locale)}</td>
+                      <td className="px-4 py-2.5 text-end text-xs font-extrabold text-scarlet-700">{money(u.amount)}</td>
+                      <td className="px-4 py-2.5 text-xs text-ink-muted">
+                        {(u.by_payment_method || []).length ? (
+                          <div className="flex flex-wrap gap-1.5">
+                            {(u.by_payment_method || []).map((m) => {
+                              const name = locale === 'ar' ? m.name_ar : (m.name_en || m.name_ar)
+                              return (
+                                <span key={`${m.code}-${m.id ?? 'none'}`} className="inline-flex items-center gap-1 rounded-full bg-surface-muted px-2 py-0.5 text-[11px]">
+                                  <span>{name}</span>
+                                  <b className="text-ink">{money(m.amount)}</b>
+                                </span>
+                              )
+                            })}
+                          </div>
+                        ) : '—'}
+                      </td>
+                    </tr>
+                  )) : (
+                    <tr><td colSpan={5} className="px-4 py-10 text-center text-xs text-ink-subtle">{t('reports.noUsers')}</td></tr>
+                  )}
+                </tbody>
+                {byUser.length ? (
+                  <tfoot>
+                    <tr className="border-t border-line bg-surface-muted/50 font-bold">
+                      <td className="px-4 py-2.5 text-xs text-ink" colSpan={2}>{locale === 'ar' ? 'الإجمالي' : 'Total'}</td>
+                      <td className="px-4 py-2.5 text-end text-xs text-ink">{formatNumber(byUser.reduce((s, r) => s + Number(r.count || 0), 0), locale)}</td>
+                      <td className="px-4 py-2.5 text-end text-xs text-scarlet-700">{money(byUser.reduce((s, r) => s + Number(r.amount || 0), 0))}</td>
+                      <td></td>
+                    </tr>
+                  </tfoot>
+                ) : null}
+              </table>
+            </div>
           </div>
 
           <div className="grid gap-5 xl:grid-cols-3">
@@ -484,64 +556,33 @@ export function ShiftReportsPage() {
             </div>
 
             <div className="card">
-              <div className="flex items-center justify-between border-b border-line px-5 py-4">
-                <div className="flex items-center gap-2">
-                  <UserRound className="h-4 w-4 text-scarlet-700" />
-                  <h2 className="text-sm font-bold text-ink">{t('reports.cashiersSummary')}</h2>
-                </div>
+              <div className="flex items-center gap-2 border-b border-line px-5 py-4">
+                <Receipt className="h-4 w-4 text-scarlet-700" />
+                <h2 className="text-sm font-bold text-ink">{t('reports.financialSummary')}</h2>
               </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="bg-surface-muted text-[10px] uppercase tracking-wide text-ink-muted">
-                      <th className="px-4 py-2.5 text-start font-bold">{t('reports.user')}</th>
-                      <th className="px-4 py-2.5 text-end font-bold">{t('reports.count')}</th>
-                      <th className="px-4 py-2.5 text-end font-bold">{t('reports.amount')}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {byUser.length ? byUser.map((u) => (
-                      <tr key={u.id ?? u.username ?? u.name} className="border-t border-line">
-                        <td className="px-4 py-2.5 text-xs font-semibold text-ink">{u.name || '—'}</td>
-                        <td className="px-4 py-2.5 text-end text-xs font-bold text-ink">{formatNumber(Number(u.count || 0), locale)}</td>
-                        <td className="px-4 py-2.5 text-end text-xs font-extrabold text-scarlet-700">{money(u.amount)}</td>
-                      </tr>
-                    )) : (
-                      <tr><td colSpan={3} className="px-4 py-10 text-center text-xs text-ink-subtle">{t('reports.noUsers')}</td></tr>
-                    )}
-                  </tbody>
-                </table>
+              <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2">
+                {[
+                  [t('reports.openingBalance'), totals?.opening_balance],
+                  [t('reports.gross'), totals?.gross],
+                  [t('reports.discount'), totals?.discount],
+                  [t('reports.totalNet'), totals?.net],
+                  [t('reports.patientAmount'), totals?.patient_amount],
+                  [t('reports.insuranceAmount'), totals?.insurance_amount],
+                  [t('reports.collected'), totals?.collected],
+                  [t('reports.outstanding'), totals?.outstanding],
+                  [t('reports.expectedCash'), totals?.expected_cash],
+                  [t('reports.paidReceipts'), totals?.paid_receipts_count, true],
+                  [t('reports.unpaidReceipts'), totals?.unpaid_receipts_count, true],
+                  [t('reports.receiptsCount'), totals?.receipts_count, true],
+                ].map(([label, value, plain]) => (
+                  <div key={String(label)} className="rounded-xl border border-line bg-surface-muted/30 px-3 py-2.5">
+                    <p className="text-[11px] font-semibold text-ink-muted">{label as string}</p>
+                    <p className="mt-1 text-sm font-extrabold text-ink">
+                      {plain ? formatNumber(Number(value || 0), locale) : money(value)}
+                    </p>
+                  </div>
+                ))}
               </div>
-            </div>
-          </div>
-
-          <div className="card">
-            <div className="flex items-center gap-2 border-b border-line px-5 py-4">
-              <Receipt className="h-4 w-4 text-scarlet-700" />
-              <h2 className="text-sm font-bold text-ink">{t('reports.financialSummary')}</h2>
-            </div>
-            <div className="grid grid-cols-1 gap-3 p-5 sm:grid-cols-2 xl:grid-cols-4">
-              {[
-                [t('reports.openingBalance'), totals?.opening_balance],
-                [t('reports.gross'), totals?.gross],
-                [t('reports.discount'), totals?.discount],
-                [t('reports.totalNet'), totals?.net],
-                [t('reports.patientAmount'), totals?.patient_amount],
-                [t('reports.insuranceAmount'), totals?.insurance_amount],
-                [t('reports.collected'), totals?.collected],
-                [t('reports.outstanding'), totals?.outstanding],
-                [t('reports.expectedCash'), totals?.expected_cash],
-                [t('reports.paidReceipts'), totals?.paid_receipts_count, true],
-                [t('reports.unpaidReceipts'), totals?.unpaid_receipts_count, true],
-                [t('reports.receiptsCount'), totals?.receipts_count, true],
-              ].map(([label, value, plain]) => (
-                <div key={String(label)} className="rounded-xl border border-line bg-surface-muted/30 px-3 py-2.5">
-                  <p className="text-[11px] font-semibold text-ink-muted">{label as string}</p>
-                  <p className="mt-1 text-sm font-extrabold text-ink">
-                    {plain ? formatNumber(Number(value || 0), locale) : money(value)}
-                  </p>
-                </div>
-              ))}
             </div>
           </div>
         </div>

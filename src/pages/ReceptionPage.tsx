@@ -214,6 +214,7 @@ export function ReceptionPage() {
 
   const canManageShift = usePermission('reception.shift.manage')
   const canDiscount = usePermission('reception.discount')
+  const canDeletePayment = usePermission('reception.payment.delete')
   const canManage = useAnyPermission(['reception.manage', 'payments.collect'])
   const canUpdatePatient = usePermission('patients.update')
   const canQueueManage = usePermission('queues.manage')
@@ -1635,7 +1636,7 @@ export function ReceptionPage() {
                     () => printPatientReceipt(undefined, item),
                     Printer,
                   )}
-                  {editable ? (
+                  {editable && canDeletePayment ? (
                     actionButton(
                       locale === 'ar' ? 'حذف' : 'Delete',
                       () => setDeleteTarget({ item, visit }),
@@ -2029,9 +2030,13 @@ export function ReceptionPage() {
                 >
                   <ExternalLink className="h-4 w-4" />
                 </Button>
-                <Badge tone={selectedDepartment.is_open ? 'success' : 'neutral'} dot>
-                  {selectedDepartment.is_open ? (locale === 'ar' ? 'مفتوح' : 'Open') : (locale === 'ar' ? 'مغلق' : 'Closed')}
-                </Badge>
+                {selectedDepartment.is_open_by_other ? (
+                  <Badge tone="warning" dot>{locale === 'ar' ? 'مفتوح عند مستخدم آخر' : 'Open by another user'}</Badge>
+                ) : (
+                  <Badge tone={selectedDepartment.is_open ? 'success' : 'neutral'} dot>
+                    {selectedDepartment.is_open ? (locale === 'ar' ? 'مفتوح' : 'Open') : (locale === 'ar' ? 'مغلق' : 'Closed')}
+                  </Badge>
+                )}
               </div>
             </div>
 
@@ -3218,7 +3223,7 @@ export function ReceptionPage() {
             <p className="rounded-xl bg-surface-muted/50 px-3 py-2 text-xs font-bold text-ink">
               {itemLabel(deleteTarget.item, locale, deleteTarget.item.type === 'lab')} · {deleteTarget.visit.receipt_number}
             </p>
-            {deleteTarget.visit.payment_number || deleteTarget.visit.payments?.length ? (
+            {canDeletePayment && (deleteTarget.visit.payment_number || deleteTarget.visit.payments?.length) ? (
               <Button
                 variant="outline"
                 className="w-full justify-start"

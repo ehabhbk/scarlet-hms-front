@@ -1105,6 +1105,8 @@ export interface ReceptionDepartment {
   name: string
   is_active: boolean
   is_open: boolean
+  is_open_by_other?: boolean
+  opened_by_user_id?: number | null
   session_id?: number | null
   doctor_id?: number | null
   doctor_name?: string | null
@@ -1159,7 +1161,7 @@ export interface ReceptionShiftTotals {
   paid_receipts_count: number
   unpaid_receipts_count: number
   by_payment_method: Array<{ id: number | null; code: string; name_ar: string; name_en?: string | null; amount: number; count: number }>
-  by_user: Array<{ id: number | null; name: string; username: string; amount: number; count: number }>
+  by_user: Array<{ id: number | null; name: string; username: string; amount: number; count: number; by_payment_method?: Array<{ id: number | null; code: string; name_ar: string; name_en?: string | null; amount: number; count: number }> }>
   by_department: Array<{ id: number | null; name_ar: string; name_en?: string | null; amount: number; count: number }>
   by_insurance_provider: Array<{ id: number; name: string; amount: number; count: number }>
   by_staff: Array<{

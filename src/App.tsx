@@ -45,6 +45,12 @@ import { RadiologyPage } from '@/pages/RadiologyPage'
 import { RadiologyDevicesPage } from '@/pages/RadiologyDevicesPage'
 import { ReportsPage } from '@/pages/ReportsPage'
 import { ShiftReportsPage } from '@/pages/ShiftReportsPage'
+import { DepartmentStatsReportPage } from '@/pages/DepartmentStatsReportPage'
+import { ServiceStatsReportPage } from '@/pages/ServiceStatsReportPage'
+import { RadiologyStatsReportPage } from '@/pages/RadiologyStatsReportPage'
+import { StaffStatsReportPage } from '@/pages/StaffStatsReportPage'
+import { LabStatsReportPage } from '@/pages/LabStatsReportPage'
+import { InsuranceStatsReportPage } from '@/pages/InsuranceStatsReportPage'
 import { DisplayPage } from '@/pages/DisplayPage'
 import { NotFoundPage } from '@/pages/NotFoundPage'
 
@@ -109,6 +115,12 @@ export default function App() {
           <Route path="/roles" element={guard('roles.manage', <RolesPage />)} />
           <Route path="/reports" element={guard('dashboard.view', <ReportsPage />)} />
           <Route path="/reports/shifts" element={guard('dashboard.view', <ShiftReportsPage />)} />
+          <Route path="/reports/departments" element={guard('dashboard.view', <DepartmentStatsReportPage />)} />
+          <Route path="/reports/services" element={guard('dashboard.view', <ServiceStatsReportPage />)} />
+          <Route path="/reports/radiology" element={guard('dashboard.view', <RadiologyStatsReportPage />)} />
+          <Route path="/reports/staff" element={guard('dashboard.view', <StaffStatsReportPage />)} />
+          <Route path="/reports/laboratory" element={guard('dashboard.view', <LabStatsReportPage />)} />
+          <Route path="/reports/insurance" element={guard('dashboard.view', <InsuranceStatsReportPage />)} />
           <Route path="/audit" element={guard('audit.view', <AuditPage />)} />
           <Route path="/accounting" element={<Navigate to="/finance" replace />} />
 
