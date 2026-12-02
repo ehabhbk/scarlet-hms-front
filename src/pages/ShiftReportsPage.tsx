@@ -367,7 +367,7 @@ export function ShiftReportsPage() {
       ) : !summary ? (
         <div className="card py-16 text-center text-sm text-ink-subtle">{t('reports.noShiftSelected')}</div>
       ) : (
-﻿        <div className="space-y-5">
+        <div className="space-y-5">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <StatCard label={t('reports.totalCollected')} value={money(totals?.collected)} icon={CircleDollarSign} tone="success" loading={false} />
             <StatCard label={t('reports.totalNet')} value={money(totals?.net)} icon={TrendingUp} tone="scarlet" loading={false} />

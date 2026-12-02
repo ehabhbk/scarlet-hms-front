@@ -215,6 +215,7 @@ export function ReceptionPage() {
   const canManageShift = usePermission('reception.shift.manage')
   const canDiscount = usePermission('reception.discount')
   const canDeletePayment = usePermission('reception.payment.delete')
+  const canOverrideDepartments = usePermission('reception.departments.override')
   const canManage = useAnyPermission(['reception.manage', 'payments.collect'])
   const canUpdatePatient = usePermission('patients.update')
   const canQueueManage = usePermission('queues.manage')
@@ -306,7 +307,7 @@ export function ReceptionPage() {
     queryKey: ['reception', 'shift', selectedShiftId ?? 'current'],
     queryFn: async () => {
       const url = selectedShiftId ? `/reception/shifts/${selectedShiftId}` : '/reception/shifts/current'
-      const { data } = await api.get<ApiEnvelope<ReceptionShiftSummary | null>>(url)
+      const { data } = await api.get<ApiEnvelope<ReceptionShiftSummary | null>>(url, { params: { mine: 1 } })
       return data.data
     },
   })
@@ -322,7 +323,7 @@ export function ReceptionPage() {
   const userShiftEntry = shiftTotals?.by_user.find((entry) => entry.id === currentUser?.id)
   const userCollected = moneyNumber(Number(userShiftEntry?.amount ?? 0))
   const userReceipts = Number(userShiftEntry?.count ?? 0)
-  const methodRevenue = shiftTotals?.by_payment_method ?? []
+  const methodRevenue = userShiftEntry?.by_payment_method ?? []
   const staffByRole = shiftTotals?.by_staff ?? []
   const doctorReceivables = staffByRole.filter((entry) => entry.role === 'doctor')
   const nurseReceivables = staffByRole.filter((entry) => entry.role === 'nurse')
@@ -2699,7 +2700,8 @@ export function ReceptionPage() {
             <div className="space-y-1.5">
               {departments.map((department) => {
                 const session = openDepartments.find((item) => item.department_id === department.id)
-                const isOpen = Boolean(session)
+                const openByOther = ! session && ! canOverrideDepartments && Boolean(department.is_open_by_other)
+                const isOpen = Boolean(session) || openByOther
                 const active = String(department.id) === selectedDepartmentId
                 const count = patientCounts.get(department.id)?.size ?? 0
                 return (
@@ -2721,15 +2723,19 @@ export function ReceptionPage() {
                           <span className="ms-1.5 text-[10px] font-normal text-ink-muted">{count} {locale === 'ar' ? 'مريض' : 'pts'}</span>
                         </span>
                         <span className="block text-[10px] text-ink-muted">
-                          {department.code} · {session?.opened_by_name ?? '—'}
+                          {department.code} · {session?.opened_by_name ?? department.opened_by_name ?? '—'}
                           {session?.doctor_name ? ` · ${locale === 'ar' ? 'الطبيب' : 'Doctor'}: ${session.doctor_name}` : ''}
                         </span>
                       </span>
-                      <Badge tone={isOpen ? 'success' : 'neutral'} dot>
-                        {isOpen ? (locale === 'ar' ? 'مفتوح' : 'Open') : (locale === 'ar' ? 'مغلق' : 'Closed')}
+                      <Badge tone={openByOther ? 'warning' : isOpen ? 'success' : 'neutral'} dot>
+                        {openByOther
+                          ? (locale === 'ar' ? 'مفتوح عند مستخدم آخر' : 'Open by another user')
+                          : isOpen
+                            ? (locale === 'ar' ? 'مفتوح' : 'Open')
+                            : (locale === 'ar' ? 'مغلق' : 'Closed')}
                       </Badge>
                     </button>
-                    {canManage ? (
+                    {canManage && ! openByOther ? (
                       <div className="flex shrink-0 items-center gap-1.5">
                         {!isOpen ? (
                           <Select

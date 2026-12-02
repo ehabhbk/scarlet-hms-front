@@ -5,6 +5,7 @@ import { CircleDollarSign, Loader2, Printer, RefreshCw, Stethoscope, Users } fro
 import { PageHeader } from '@/components/ui/PageHeader'
 import { Button } from '@/components/ui/Button'
 import { Badge } from '@/components/ui/Badge'
+import { SearchSelect } from '@/components/ui/SearchSelect'
 import { StatCard } from '@/components/ui/Card'
 import { api } from '@/lib/api'
 import { useFinance } from '@/lib/finance'
@@ -14,7 +15,7 @@ import type { ApiEnvelope } from '@/lib/types'
 
 type Row = { id: number; name: string; role: 'doctor'|'nurse'; staff_type?: string|null; specialty?: string|null; patients_count: number; services_count: number; total_income: number; entitlement: number; net: number }
 type Resp = { rows: Row[]; totals: Record<string, number | string | null>; from: string|null; to: string|null }
-type StaffOpt = { id: number; name: string; staff_type?: string | null }
+type StaffOpt = { id: number; name: string; username?: string|null; staff_type?: string|null; roles?: { name: string }[] }
 
 export function StaffStatsReportPage() {
   const { t } = useTranslation()
@@ -26,7 +27,16 @@ export function StaffStatsReportPage() {
   const staffQ = useQuery({ queryKey: ['reception','staff','report-filter'], queryFn: async () => { const { data } = await api.get<ApiEnvelope<StaffOpt[]>>('/reception/staff'); return data.data ?? [] } })
   const q = useQuery({ queryKey: ['reports','staff-stats',applied], queryFn: async () => { const { data } = await api.get<ApiEnvelope<Resp>>('/reports/staff-stats', { params: { from: applied.from||undefined, to: applied.to||undefined, staff_id: applied.staffId||undefined } }); return data.data } })
   const rows = q.data?.rows ?? []; const totals = q.data?.totals
-  const staffOptions = useMemo(() => (staffQ.data ?? []).filter((s) => s.staff_type === 'doctor' || s.staff_type === 'nurse'), [staffQ.data])
+  const staffOptions = useMemo(() => (staffQ.data ?? []).map((staff) => {
+    const role = staff.staff_type === 'nurse' || staff.roles?.some((role) => role.name === 'nurse')
+      ? 'nurse'
+      : 'doctor'
+    return {
+      value: String(staff.id),
+      label: staff.name || staff.username || `#${staff.id}`,
+      hint: role === 'doctor' ? t('reports.doctor') : t('reports.nurse'),
+    }
+  }), [staffQ.data, t])
 
   const print = () => {
     if (!q.data) return
@@ -55,7 +65,7 @@ ${rows.length?`<table><thead><tr><th>#</th><th>${escapeHtml(t('reports.staffName
       <div className="card mb-5 p-4"><div className="flex flex-col gap-3 sm:flex-row sm:items-end">
         <div><label className="mb-1.5 block text-xs font-bold text-ink-muted">{t('reports.from')}</label><input type="date" value={from} onChange={e=>setFrom(e.target.value)} className="rounded-xl border border-line bg-surface px-3 py-2.5 text-sm" /></div>
         <div><label className="mb-1.5 block text-xs font-bold text-ink-muted">{t('reports.to')}</label><input type="date" value={to} onChange={e=>setTo(e.target.value)} className="rounded-xl border border-line bg-surface px-3 py-2.5 text-sm" /></div>
-        <div><label className="mb-1.5 block text-xs font-bold text-ink-muted">{locale==='ar'?'الطبيب/الممرض':'Doctor/Nurse'}</label><select value={staffId} onChange={e=>setStaffId(e.target.value)} className="rounded-xl border border-line bg-surface px-3 py-2.5 text-sm"><option value="">{locale==='ar'?'الكل':'All'}</option>{staffOptions.map(s=><option key={s.id} value={s.id}>{s.name} ({s.staff_type==='doctor'?t('reports.doctor'):t('reports.nurse')})</option>)}</select></div>
+        <div><label className="mb-1.5 block text-xs font-bold text-ink-muted">{locale==='ar'?'الطبيب/الممرض':'Doctor/Nurse'}</label><SearchSelect value={staffId} onChange={setStaffId} options={staffOptions} placeholder={locale==='ar'?'ابحث بالاسم...':'Search by name...'} allLabel={locale==='ar'?'كل الأطباء والممرضين':'All doctors & nurses'} /></div>
         <Button onClick={()=>setApplied({from,to,staffId})}>{t('reports.apply')}</Button>
       </div></div>
       {q.isLoading ? <div className="card flex items-center justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-scarlet-700" /></div> : (

@@ -1,15 +1,16 @@
-﻿import { useState } from 'react'
+﻿import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { CircleDollarSign, Loader2, Package, Printer, RefreshCw, TrendingUp } from 'lucide-react'
 import { PageHeader } from '@/components/ui/PageHeader'
 import { Button } from '@/components/ui/Button'
+import { SearchSelect } from '@/components/ui/SearchSelect'
 import { StatCard } from '@/components/ui/Card'
 import { api } from '@/lib/api'
 import { useFinance } from '@/lib/finance'
 import { formatDateTime, formatNumber, todayInput } from '@/lib/format'
 import { escapeHtml } from '@/utils/printReport'
-import type { ApiEnvelope } from '@/lib/types'
+import type { ApiEnvelope, Service } from '@/lib/types'
 
 type Row = { id: number|null; code?: string|null; name_ar: string; name_en?: string|null; category?: string|null; count: number; gross: number; discount: number; net: number; patient_amount: number; insurance_amount: number }
 type Resp = { rows: Row[]; totals: Record<string, number | string | null>; from: string|null; to: string|null }
@@ -19,11 +20,25 @@ export function ServiceStatsReportPage() {
   const { locale, money, organization } = useFinance()
   const [from, setFrom] = useState('')
   const [to, setTo] = useState(todayInput())
-  const [applied, setApplied] = useState({ from: '', to: todayInput() })
-  const q = useQuery({ queryKey: ['reports','service-stats',applied], queryFn: async () => { const { data } = await api.get<ApiEnvelope<Resp>>('/reports/service-stats', { params: { from: applied.from||undefined, to: applied.to||undefined } }); return data.data } })
+  const [serviceId, setServiceId] = useState('')
+  const [applied, setApplied] = useState({ from: '', to: todayInput(), serviceId: '' })
+
+  const servicesQ = useQuery({
+    queryKey: ['services', 'report-filter'],
+    queryFn: async () => {
+      const { data } = await api.get<ApiEnvelope<Service[]>>('/services', { params: { per_page: 100, is_active: true } })
+      return data.data ?? []
+    },
+  })
+  const q = useQuery({ queryKey: ['reports','service-stats',applied], queryFn: async () => { const { data } = await api.get<ApiEnvelope<Resp>>('/reports/service-stats', { params: { from: applied.from||undefined, to: applied.to||undefined, service_id: applied.serviceId||undefined } }); return data.data } })
   const rows = q.data?.rows ?? []
   const totals = q.data?.totals
   const nameOf = (r: Row) => (locale==='ar'?r.name_ar:r.name_en||r.name_ar)||'—'
+  const serviceOptions = useMemo(() => (servicesQ.data ?? []).map((service) => ({
+    value: String(service.id),
+    label: (locale === 'ar' ? service.name_ar : service.name_en || service.name_ar) || service.code,
+    hint: [service.code, service.category].filter(Boolean).join(' · '),
+  })), [servicesQ.data, locale])
 
   const print = () => {
     if (!q.data) return
@@ -49,7 +64,7 @@ ${rows.length?`<table><thead><tr><th>#</th><th>${escapeHtml(t('reports.serviceCo
   return (
     <div>
       <PageHeader title={t('reports.serviceStatsTitle')} subtitle={t('reports.serviceStatsSubtitle')} actions={<><Button variant="outline" onClick={()=>void q.refetch()} disabled={q.isFetching}><RefreshCw className={`h-4 w-4 ${q.isFetching?'animate-spin':''}`} />{t('common.refresh')}</Button><Button variant="outline" onClick={print} disabled={!q.data||q.isLoading}><Printer className="h-4 w-4" />{t('reports.print')}</Button></>} />
-      <div className="card mb-5 p-4"><div className="flex flex-col gap-3 sm:flex-row sm:items-end"><div><label className="mb-1.5 block text-xs font-bold text-ink-muted">{t('reports.from')}</label><input type="date" value={from} onChange={e=>setFrom(e.target.value)} className="rounded-xl border border-line bg-surface px-3 py-2.5 text-sm" /></div><div><label className="mb-1.5 block text-xs font-bold text-ink-muted">{t('reports.to')}</label><input type="date" value={to} onChange={e=>setTo(e.target.value)} className="rounded-xl border border-line bg-surface px-3 py-2.5 text-sm" /></div><Button onClick={()=>setApplied({from,to})}>{t('reports.apply')}</Button></div></div>
+      <div className="card mb-5 p-4"><div className="flex flex-col gap-3 sm:flex-row sm:items-end"><div><label className="mb-1.5 block text-xs font-bold text-ink-muted">{t('reports.from')}</label><input type="date" value={from} onChange={e=>setFrom(e.target.value)} className="rounded-xl border border-line bg-surface px-3 py-2.5 text-sm" /></div><div><label className="mb-1.5 block text-xs font-bold text-ink-muted">{t('reports.to')}</label><input type="date" value={to} onChange={e=>setTo(e.target.value)} className="rounded-xl border border-line bg-surface px-3 py-2.5 text-sm" /></div><div><label className="mb-1.5 block text-xs font-bold text-ink-muted">{t('reports.serviceName')}</label><SearchSelect value={serviceId} onChange={setServiceId} options={serviceOptions} placeholder={locale==='ar'?'ابحث بالخدمة أو الرمز...':'Search service or code...'} allLabel={locale==='ar'?'كل الخدمات':'All services'} /></div><Button onClick={()=>setApplied({from,to,serviceId})}>{t('reports.apply')}</Button></div></div>
       {q.isLoading ? <div className="card flex items-center justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-scarlet-700" /></div> : (
         <div className="space-y-5">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">

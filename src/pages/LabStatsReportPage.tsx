@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { CircleDollarSign, FlaskConical, Loader2, Printer, RefreshCw, Users } from 'lucide-react'
 import { PageHeader } from '@/components/ui/PageHeader'
 import { Button } from '@/components/ui/Button'
+import { SearchSelect } from '@/components/ui/SearchSelect'
 import { StatCard } from '@/components/ui/Card'
 import { api } from '@/lib/api'
 import { useFinance } from '@/lib/finance'
@@ -26,7 +27,11 @@ export function LabStatsReportPage() {
   const q = useQuery({ queryKey: ['reports','lab-stats',applied], queryFn: async () => { const { data } = await api.get<ApiEnvelope<Resp>>('/reports/lab-stats', { params: { from: applied.from||undefined, to: applied.to||undefined, lab_test_id: applied.labTestId||undefined } }); return data.data } })
   const rows = q.data?.rows ?? []; const totals = q.data?.totals
   const nameOf = (r: Row) => (locale==='ar'?r.name_ar:r.name_en||r.name_ar)||'—'
-  const testOptions = useMemo(() => testsQ.data ?? [], [testsQ.data])
+  const testOptions = useMemo(() => (testsQ.data ?? []).map((test) => ({
+    value: String(test.id),
+    label: (locale === 'ar' ? test.name_ar : test.name_en || test.name_ar) || test.code || `#${test.id}`,
+    hint: test.code ?? '',
+  })), [testsQ.data, locale])
 
   const print = () => {
     if (!q.data) return
@@ -55,7 +60,7 @@ ${rows.length?`<table><thead><tr><th>#</th><th>${escapeHtml(t('reports.testName'
       <div className="card mb-5 p-4"><div className="flex flex-col gap-3 sm:flex-row sm:items-end">
         <div><label className="mb-1.5 block text-xs font-bold text-ink-muted">{t('reports.from')}</label><input type="date" value={from} onChange={e=>setFrom(e.target.value)} className="rounded-xl border border-line bg-surface px-3 py-2.5 text-sm" /></div>
         <div><label className="mb-1.5 block text-xs font-bold text-ink-muted">{t('reports.to')}</label><input type="date" value={to} onChange={e=>setTo(e.target.value)} className="rounded-xl border border-line bg-surface px-3 py-2.5 text-sm" /></div>
-        <div><label className="mb-1.5 block text-xs font-bold text-ink-muted">{t('reports.testName')}</label><select value={labTestId} onChange={e=>setLabTestId(e.target.value)} className="rounded-xl border border-line bg-surface px-3 py-2.5 text-sm min-w-[180px]"><option value="">{locale==='ar'?'كل الفحوصات':'All tests'}</option>{testOptions.map(x=>{const n=locale==='ar'?x.name_ar:x.name_en||x.name_ar; return <option key={x.id} value={x.id}>{n||x.code||x.id}</option>})}</select></div>
+        <div><label className="mb-1.5 block text-xs font-bold text-ink-muted">{t('reports.testName')}</label><SearchSelect value={labTestId} onChange={setLabTestId} options={testOptions} placeholder={locale==='ar'?'ابحث بالفحص أو الرمز...':'Search test or code...'} allLabel={locale==='ar'?'كل الفحوصات':'All tests'} /></div>
         <Button onClick={()=>setApplied({from,to,labTestId})}>{t('reports.apply')}</Button>
       </div></div>
       {q.isLoading ? <div className="card flex items-center justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-scarlet-700" /></div> : (

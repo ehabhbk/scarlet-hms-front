@@ -28,6 +28,7 @@ const moduleLabels: Record<string, { ar: string; en: string }> = {
   patients: { ar: 'المرضى', en: 'Patients' },
   appointments: { ar: 'المواعيد', en: 'Appointments' },
   queues: { ar: 'الطوابير', en: 'Queues' },
+  reception: { ar: 'الاستقبال', en: 'Reception' },
   encounters: { ar: 'الزيارات', en: 'Encounters' },
   vitals: { ar: 'العلامات الحيوية', en: 'Vitals' },
   diagnoses: { ar: 'التشخيصات', en: 'Diagnoses' },
