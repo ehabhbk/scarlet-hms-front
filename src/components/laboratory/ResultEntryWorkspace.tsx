@@ -367,7 +367,6 @@ export function ResultEntryWorkspace() {
       return false
     }
   })
-  const [autoFetching, setAutoFetching] = useState(false)
   const [fetchingItemId, setFetchingItemId] = useState<number | null>(null)
   const [testingDevices, setTestingDevices] = useState(false)
   const [messagesOpen, setMessagesOpen] = useState(false)
@@ -525,49 +524,15 @@ export function ResultEntryWorkspace() {
     return results.reduce((total, result) => total + result.values.length, 0)
   }
 
-  async function fetchAll(order: LabWorklistOrder, overwrite = false, silent = false) {
-    setAutoFetching(true)
-
-    try {
-      const { data } = await api.post<ApiEnvelope<LabDeviceFetchResponse>>(
-        `/lab-orders/${order.id}/fetch-devices`,
-      )
-      let results = data.data.values
-
-      if (!results.length) {
-        const stored = await api.get<ApiEnvelope<LabDeviceFetchResult[]>>(
-          `/lab-orders/${order.id}/device-values`,
-        )
-        results = stored.data.data
-      }
-
-      const count = applyResults(results, overwrite, order.items)
-
-      if (!silent) {
-        const failed = data.data.polls.filter((poll) => !poll.result.ok)
-        if (results.length) {
-          toast.success(`تم جلب ${count} قيمة من ${results.length} فحص جاهز`)
-        } else {
-          const detail = failed
-            .map((poll) => `${poll.device.code}: ${poll.result.error ?? 'لا رد'}`)
-            .join(' | ')
-          toast.info(detail ? `لا توجد نتائج جاهزة — ${detail}` : 'لا توجد نتائج جاهزة من الأجهزة لهذه العينة')
-        }
-      }
-    } catch (error) {
-      if (!silent) toast.error(parseApiError(error).message || 'تعذر جلب نتائج الأجهزة')
-    } finally {
-      setAutoFetching(false)
-    }
-  }
-
   useEffect(() => {
-    if (autoFetch && selectedOrder) void fetchAll(selectedOrder, false, true)
-    // The sample id is the trigger; manual refreshes are handled by the buttons.
+    if (autoFetch && selectedOrder && selectedItem) {
+      void fetchOne(selectedItem, true)
+    }
+    // The sample is the trigger; manual refreshes are handled by the buttons.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoFetch, selectedOrder?.id])
+  }, [autoFetch, selectedOrder?.id, selectedItem?.id])
 
-  async function fetchOne(item: LabOrderItem) {
+  async function fetchOne(item: LabOrderItem, silent = false) {
     setFetchingItemId(item.id)
     const orderId = selectedOrder?.id ?? item.lab_order_id
 
@@ -586,20 +551,24 @@ export function ResultEntryWorkspace() {
       }
 
       if (!result) {
-        const failed = data.data.polls.filter((poll) => !poll.result.ok)
-        const detail = failed
-          .map((poll) => `${poll.device.code}: ${poll.result.error ?? 'لا رد'}`)
-          .join(' | ')
-        toast.info(detail
-          ? `لا توجد نتيجة جاهزة لـ ${item.test?.code ?? 'هذا الفحص'} — ${detail}`
-          : `لا توجد نتيجة جاهزة لـ ${item.test?.code ?? 'هذا الفحص'}`)
+        if (! silent) {
+          const failed = data.data.polls.filter((poll) => !poll.result.ok)
+          const detail = failed
+            .map((poll) => `${poll.device.code}: ${poll.result.error ?? 'لا رد'}`)
+            .join(' | ')
+          toast.info(detail
+            ? `لا توجد نتيجة جاهزة لـ ${item.test?.code ?? 'هذا الفحص'} — ${detail}`
+            : `لا توجد نتيجة جاهزة لـ ${item.test?.code ?? 'هذا الفحص'}`)
+        }
         return
       }
 
       const count = applyResults([result], true, items)
-      toast.success(`تم جلب ${count} قيمة من ${result.device?.name ?? 'الجهاز'} للمراجعة`)
+      if (! silent) {
+        toast.success(`تم جلب ${count} قيمة من ${result.device?.name ?? 'الجهاز'} للمراجعة`)
+      }
     } catch (error) {
-      toast.error(parseApiError(error).message || 'تعذر جلب نتيجة الفحص')
+      if (! silent) toast.error(parseApiError(error).message || 'تعذر جلب نتيجة الفحص')
     } finally {
       setFetchingItemId(null)
     }
@@ -1540,7 +1509,7 @@ export function ResultEntryWorkspace() {
                   <Zap className="h-4 w-4 text-emerald-600" /> الجلب التلقائي
                 </h3>
                 <p className="mt-1 text-[11px] leading-relaxed text-ink-subtle">
-                  يجلب كل النتائج الجاهزة من أجهزتها فور فتح العينة، دون اختيار جهاز.
+                  يجلب نتيجة الفحص المختارة فور تحديده، دون حفظ أو اعتماد.
                 </p>
               </div>
               <button
@@ -1566,12 +1535,12 @@ export function ResultEntryWorkspace() {
               {autoFetch ? (
                 <>
                   <BadgeCheck className="h-3.5 w-3.5 text-emerald-600" />
-                  <span className="font-bold text-emerald-700">مفعّل — يُحدَّث عند تغيير العينة</span>
+                  <span className="font-bold text-emerald-700">مفعّل — يجلب عند تحديد الفحص</span>
                 </>
               ) : (
                 <>
                   <Info className="h-3.5 w-3.5 text-slate-500" />
-                  <span className="text-ink-muted">متوقف — استخدم أزرار الجلب يدوياً</span>
+                  <span className="text-ink-muted">متوقف — استخدم زر الجلب يدوياً</span>
                 </>
               )}
             </div>
@@ -1631,10 +1600,11 @@ export function ResultEntryWorkspace() {
                 tone="emerald"
                 full
                 icon={Zap}
-                loading={autoFetching}
-                onClick={() => void fetchAll(selectedOrder, true)}
+                loading={fetchingItemId === selectedItem?.id}
+                disabled={! selectedItem}
+                onClick={() => void fetchOne(selectedItem, false)}
               >
-                جلب كل النتائج
+                جلب نتيجة الفحص
               </ColorButton>
               <ColorButton tone="violet" full icon={Inbox} loading={loadingMessages} onClick={() => void loadMessages()}>
                 رسائل الأجهزة

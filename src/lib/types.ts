@@ -601,7 +601,51 @@ export interface InsuranceProvider {
   contact_phone?: string | null
   contact_email?: string | null
   coverage_percent: number
+  patient_share_percent?: number
+  company_share_percent?: number
   is_active: boolean
+  contracts_count?: number
+  claims_count?: number
+  subsidiaries_count?: number
+  contracts?: InsuranceContract[]
+  claims?: InsuranceClaim[]
+  subsidiaries?: InsuranceSubsidiary[]
+  relations?: InsuranceProviderRelation[]
+  contract_items?: InsuranceContractService[]
+  coverages?: InsuranceProviderCoverage[]
+}
+
+export interface InsuranceProviderCoverage {
+  id: number
+  insurance_provider_id: number
+  category: string
+  patient_share_percent: number
+  company_share_percent: number
+  is_active: boolean
+  created_at?: string
+}
+
+export interface InsuranceSubsidiary {
+  id: number
+  insurance_provider_id: number
+  code?: string | null
+  name: string
+  contact_phone?: string | null
+  is_active: boolean
+  created_at?: string
+}
+
+export interface InsuranceProviderRelation {
+  id: number
+  insurance_provider_id: number
+  related_provider_id: number
+  related_provider?: InsuranceProvider
+  relation_type: string
+  label?: string | null
+  notes?: string | null
+  patient_share_percent?: number | null
+  company_share_percent?: number | null
+  created_at?: string
 }
 
 export interface PatientInsurance {
@@ -611,6 +655,9 @@ export interface PatientInsurance {
   insurance_provider_id: number
   provider?: InsuranceProvider
   policy_number: string
+  guarantor_name?: string | null
+  insurance_relation_type?: string | null
+  insurance_subsidiary_id?: number | null
   valid_from?: string | null
   valid_to?: string | null
   status: string
@@ -1158,6 +1205,10 @@ export interface ReceptionVisit {
     phone?: string | null
     address?: string | null
     insurance_provider_id?: number | null
+    policy_number?: string | null
+    guarantor_name?: string | null
+    insurance_relation_type?: string | null
+    insurance_subsidiary_id?: number | null
   }
   patient_name: string
   department: {
@@ -1193,6 +1244,7 @@ export interface ReceptionVisit {
   payments?: Array<{
     id: number
     payment_number: string
+    reception_visit_item_id?: number | null
     code: string
     name_ar: string
     name_en?: string | null
@@ -1273,11 +1325,14 @@ export interface InsuranceContract {
   company_share_percent: number
   terms?: string | null
   status: string
+  services?: InsuranceContractService[]
 }
 
 export interface InsuranceContractService {
   id: number
   insurance_contract_id: number
+  category?: 'service' | 'lab' | 'radiology' | 'pharmacy'
+  item_id?: number | null
   service_code: string
   service_name: string
   price: number

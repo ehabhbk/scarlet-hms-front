@@ -72,6 +72,8 @@ type PatientForm = {
   age: string
   address: string
   insurance_provider_id: string
+  policy_number: string
+  guarantor_name: string
 }
 
 type AddKind = 'service' | 'lab' | 'radiology'
@@ -118,6 +120,8 @@ const emptyPatient: PatientForm = {
   age: '',
   address: '',
   insurance_provider_id: '',
+  policy_number: '',
+  guarantor_name: '',
 }
 
 const emptyCatalog: CatalogForm = { name_ar: '', name_en: '', price: '', code: '' }
@@ -133,6 +137,13 @@ const itemLabel = (
   codeFirst = false,
 ) => (codeFirst && item.code ? item.code : itemName(item, locale))
 const moneyNumber = (value: number) => Math.round(value * 100) / 100
+
+const relationTypeLabels: Record<string, string> = {
+  sister: 'شركة شقيقة',
+  parent: 'شركة أم',
+  subsidiary: 'شركة تابعة',
+  partner: 'شريك',
+}
 
 const dueAmount = (mode: string | null | undefined, value: number | null | undefined, net: number) => {
   const numeric = Number(value ?? 100)
@@ -221,6 +232,10 @@ export function ReceptionPage() {
   const [globalSearch, setGlobalSearch] = useState('')
   const [globalSearchOpen, setGlobalSearchOpen] = useState(false)
   const [pinnedVisit, setPinnedVisit] = useState<ReceptionVisit | null>(null)
+  const [insuranceRelationType, setInsuranceRelationType] = useState('')
+  const [insuranceSubsidiaryId, setInsuranceSubsidiaryId] = useState('')
+  const [editInsuranceRelationType, setEditInsuranceRelationType] = useState('')
+  const [editInsuranceSubsidiaryId, setEditInsuranceSubsidiaryId] = useState('')
 
   const [addKind, setAddKind] = useState<AddKind | null>(null)
   const [serviceIds, setServiceIds] = useState<number[]>([])
@@ -312,6 +327,30 @@ export function ReceptionPage() {
       return data.data
     },
   })
+
+  const selectedInsuranceProviderId = patientForm.insurance_provider_id ? Number(patientForm.insurance_provider_id) : null
+  const selectedInsuranceProviderQuery = useQuery({
+    queryKey: ['insurance-provider', selectedInsuranceProviderId],
+    queryFn: async () => {
+      const { data } = await api.get<ApiEnvelope<InsuranceProvider>>(`/insurance-providers/${selectedInsuranceProviderId}`)
+      return data.data
+    },
+    enabled: selectedInsuranceProviderId !== null,
+  })
+  const selectedInsuranceProvider = selectedInsuranceProviderQuery.data
+
+  const editInsuranceProviderId = editPatientForm.insurance_provider_id
+    ? Number(editPatientForm.insurance_provider_id)
+    : null
+  const editInsuranceProviderQuery = useQuery({
+    queryKey: ['insurance-provider', editInsuranceProviderId],
+    queryFn: async () => {
+      const { data } = await api.get<ApiEnvelope<InsuranceProvider>>(`/insurance-providers/${editInsuranceProviderId}`)
+      return data.data
+    },
+    enabled: editInsuranceProviderId !== null,
+  })
+  const editInsuranceProvider = editInsuranceProviderQuery.data
 
   const servicesQuery = useQuery({
     queryKey: ['services', 'reception'],
@@ -876,6 +915,10 @@ export function ReceptionPage() {
         age: Number(patientForm.age),
         address: patientForm.address.trim(),
         insurance_provider_id: patientForm.insurance_provider_id ? Number(patientForm.insurance_provider_id) : null,
+        policy_number: patientForm.policy_number.trim() || null,
+        guarantor_name: patientForm.guarantor_name.trim() || null,
+        insurance_relation_type: insuranceRelationType || null,
+        insurance_subsidiary_id: insuranceSubsidiaryId ? Number(insuranceSubsidiaryId) : null,
       })
       return data.data
     },
@@ -1014,7 +1057,23 @@ export function ReceptionPage() {
       const { data } = await api.patch<ApiEnvelope<ReceptionVisit>>(`/reception/items/${actionTarget.item.id}`, payload)
       return data.data
     },
-    onSuccess: () => {
+    onSuccess: (visit) => {
+      const target = actionTarget
+
+      if (target && target.mode === 'discount') {
+        const updatedItem = visit?.items?.find((entry) => entry.id === target.item.id)
+        const nextItem = updatedItem ?? target.item
+        setActionTarget({ ...target, mode: 'payment', item: nextItem })
+        setPaymentRows([{
+          key: `pay-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+          payment_method_id: methods[0] ? String(methods[0].id) : '',
+          amount: String(Math.max(0, Number(nextItem.patient_amount || 0) - Number(nextItem.paid_amount || 0))),
+        }])
+        invalidateReception()
+        toast.success(locale === 'ar' ? 'تم تطبيق الخصم وتحديث القيد' : 'Discount applied and journal adjusted')
+        return
+      }
+
       setActionTarget(null)
       invalidateReception()
       toast.success(locale === 'ar' ? 'تم الحفظ وتحديث القيد' : 'Saved and journal adjusted')
@@ -1062,6 +1121,10 @@ export function ReceptionPage() {
         insurance_provider_id: editPatientForm.insurance_provider_id
           ? Number(editPatientForm.insurance_provider_id)
           : null,
+        policy_number: editPatientForm.policy_number.trim() || null,
+        guarantor_name: editPatientForm.guarantor_name.trim() || null,
+        insurance_relation_type: editInsuranceRelationType || null,
+        insurance_subsidiary_id: editInsuranceSubsidiaryId ? Number(editInsuranceSubsidiaryId) : null,
       })
       return data.data
     },
@@ -1182,7 +1245,11 @@ export function ReceptionPage() {
       age: patient.age ? String(patient.age) : '',
       address: patient.address ?? '',
       insurance_provider_id: patient.insurance_provider_id ? String(patient.insurance_provider_id) : '',
+      policy_number: patient.policy_number ?? '',
+      guarantor_name: patient.guarantor_name ?? '',
     })
+    setEditInsuranceRelationType(patient.insurance_relation_type ?? '')
+    setEditInsuranceSubsidiaryId(patient.insurance_subsidiary_id ? String(patient.insurance_subsidiary_id) : '')
   }
 
   const openWaitingScreen = () => {
@@ -1418,7 +1485,7 @@ export function ReceptionPage() {
                       )}
                     </>
                   ) : null}
-                  {editable && canDiscount ? (
+                  {editable && canDiscount && ! paid ? (
                     actionButton(
                       locale === 'ar' ? 'الخصم' : 'Discount',
                       () => openAction({ item, visit }, 'discount'),
@@ -2053,12 +2120,59 @@ export function ReceptionPage() {
           <Field label={locale === 'ar' ? 'العنوان' : 'Address'} required>
             <Input value={patientForm.address} onChange={(event) => setPatientForm({ ...patientForm, address: event.target.value })} required />
           </Field>
-          <Field label={locale === 'ar' ? 'شركة التأمين (اختياري)' : 'Insurance company (optional)'}>
-            <Select value={patientForm.insurance_provider_id} onChange={(event) => setPatientForm({ ...patientForm, insurance_provider_id: event.target.value })}>
-              <option value="">{locale === 'ar' ? 'بدون تأمين' : 'No insurance'}</option>
-              {providers.map((provider) => <option key={provider.id} value={provider.id}>{provider.name}</option>)}
-            </Select>
-          </Field>
+          {patientForm.insurance_provider_id ? (
+            <>
+              <Field label={locale === 'ar' ? 'شركة التأمين' : 'Insurance company'}>
+                <Select
+                  value={patientForm.insurance_provider_id}
+                  onChange={(event) => {
+                    const value = event.target.value
+                    setPatientForm({ ...patientForm, insurance_provider_id: value, policy_number: '' })
+                    setInsuranceRelationType('')
+                    setInsuranceSubsidiaryId('')
+                  }}
+                >
+                  <option value="">{locale === 'ar' ? 'بدون تأمين' : 'No insurance'}</option>
+                  {providers.map((provider) => <option key={provider.id} value={provider.id}>{provider.name}</option>)}
+                </Select>
+              </Field>
+              <Field label={locale === 'ar' ? 'رقم بطاقة التأمين' : 'Insurance card number'}>
+                <Input value={patientForm.policy_number} onChange={(event) => setPatientForm({ ...patientForm, policy_number: event.target.value })} />
+              </Field>
+              <Field label={locale === 'ar' ? 'اسم الضامن' : 'Guarantor name'}>
+                <Input value={patientForm.guarantor_name} onChange={(event) => setPatientForm({ ...patientForm, guarantor_name: event.target.value })} />
+              </Field>
+              {selectedInsuranceProvider?.relations?.length ? (
+                <Field label={locale === 'ar' ? 'نوع العلاقة' : 'Relation type'}>
+                  <Select value={insuranceRelationType} onChange={(event) => setInsuranceRelationType(event.target.value)}>
+                    <option value="">{locale === 'ar' ? 'بدون علاقة' : 'No relation'}</option>
+                    {selectedInsuranceProvider.relations.map((relation) => {
+                      const value = relation.label || relation.relation_type
+                      const label = relation.label || relationTypeLabels[relation.relation_type] || relation.relation_type
+                      return <option key={relation.id} value={value}>{label} ({Number(relation.patient_share_percent ?? 0)}% / {Number(relation.company_share_percent ?? 0)}%)</option>
+                    })}
+                  </Select>
+                </Field>
+              ) : null}
+              {selectedInsuranceProvider?.subsidiaries?.length ? (
+                <Field label={locale === 'ar' ? 'الشركة الفرعية' : 'Subsidiary'}>
+                  <Select value={insuranceSubsidiaryId} onChange={(event) => setInsuranceSubsidiaryId(event.target.value)}>
+                    <option value="">{locale === 'ar' ? 'بدون فرع' : 'No subsidiary'}</option>
+                    {selectedInsuranceProvider.subsidiaries.map((subsidiary) => (
+                      <option key={subsidiary.id} value={String(subsidiary.id)}>{subsidiary.name}</option>
+                    ))}
+                  </Select>
+                </Field>
+              ) : null}
+            </>
+          ) : (
+            <Field label={locale === 'ar' ? 'شركة التأمين (اختياري)' : 'Insurance company (optional)'}>
+              <Select value={patientForm.insurance_provider_id} onChange={(event) => setPatientForm({ ...patientForm, insurance_provider_id: event.target.value })}>
+                <option value="">{locale === 'ar' ? 'بدون تأمين' : 'No insurance'}</option>
+                {providers.map((provider) => <option key={provider.id} value={provider.id}>{provider.name}</option>)}
+              </Select>
+            </Field>
+          )}
         </form>
       </Modal>
 
@@ -2104,11 +2218,51 @@ export function ReceptionPage() {
             <Input value={editPatientForm.address} onChange={(event) => setEditPatientForm({ ...editPatientForm, address: event.target.value })} required />
           </Field>
           <Field label={locale === 'ar' ? 'شركة التأمين (اختياري)' : 'Insurance company (optional)'}>
-            <Select value={editPatientForm.insurance_provider_id} onChange={(event) => setEditPatientForm({ ...editPatientForm, insurance_provider_id: event.target.value })}>
+            <Select
+              value={editPatientForm.insurance_provider_id}
+              onChange={(event) => {
+                const value = event.target.value
+                setEditPatientForm({ ...editPatientForm, insurance_provider_id: value, policy_number: '' })
+                setEditInsuranceRelationType('')
+                setEditInsuranceSubsidiaryId('')
+              }}
+            >
               <option value="">{locale === 'ar' ? 'بدون تأمين' : 'No insurance'}</option>
               {providers.map((provider) => <option key={provider.id} value={provider.id}>{provider.name}</option>)}
             </Select>
           </Field>
+          {editPatientForm.insurance_provider_id ? (
+            <>
+              <Field label={locale === 'ar' ? 'رقم بطاقة التأمين' : 'Insurance card number'}>
+                <Input value={editPatientForm.policy_number} onChange={(event) => setEditPatientForm({ ...editPatientForm, policy_number: event.target.value })} />
+              </Field>
+              <Field label={locale === 'ar' ? 'اسم الضامن' : 'Guarantor name'}>
+                <Input value={editPatientForm.guarantor_name} onChange={(event) => setEditPatientForm({ ...editPatientForm, guarantor_name: event.target.value })} />
+              </Field>
+              {editInsuranceProvider?.relations?.length ? (
+                <Field label={locale === 'ar' ? 'نوع العلاقة' : 'Relation type'}>
+                  <Select value={editInsuranceRelationType} onChange={(event) => setEditInsuranceRelationType(event.target.value)}>
+                    <option value="">{locale === 'ar' ? 'بدون علاقة' : 'No relation'}</option>
+                    {editInsuranceProvider.relations.map((relation) => {
+                      const value = relation.label || relation.relation_type
+                      const label = relation.label || relationTypeLabels[relation.relation_type] || relation.relation_type
+                      return <option key={relation.id} value={value}>{label} ({Number(relation.patient_share_percent ?? 0)}% / {Number(relation.company_share_percent ?? 0)}%)</option>
+                    })}
+                  </Select>
+                </Field>
+              ) : null}
+              {editInsuranceProvider?.subsidiaries?.length ? (
+                <Field label={locale === 'ar' ? 'الشركة الفرعية' : 'Subsidiary'}>
+                  <Select value={editInsuranceSubsidiaryId} onChange={(event) => setEditInsuranceSubsidiaryId(event.target.value)}>
+                    <option value="">{locale === 'ar' ? 'بدون فرع' : 'No subsidiary'}</option>
+                    {editInsuranceProvider.subsidiaries.map((subsidiary) => (
+                      <option key={subsidiary.id} value={String(subsidiary.id)}>{subsidiary.name}</option>
+                    ))}
+                  </Select>
+                </Field>
+              ) : null}
+            </>
+          ) : null}
         </form>
       </Modal>
 
@@ -2675,6 +2829,11 @@ export function ReceptionPage() {
             <p className="rounded-xl bg-surface-muted/50 px-3 py-2 text-xs font-bold text-ink">
               {itemLabel(actionTarget.item, locale, actionTarget.item.type === 'lab')} · {actionTarget.visit.receipt_number}
             </p>
+            {actionTarget.item.quantity > 1 ? (
+              <p className="rounded-xl bg-surface-muted/50 px-3 py-2 text-xs font-bold text-ink">
+                {locale === 'ar' ? 'الكمية × السعر الوحدوي' : 'Quantity × unit price'}: {actionTarget.item.quantity} × {money(Number(actionTarget.item.price || 0) / Math.max(1, actionTarget.item.quantity))}
+              </p>
+            ) : null}
 
             {actionTarget.mode === 'payment' ? (
               <div className="rounded-xl border border-line p-3">
@@ -2684,16 +2843,29 @@ export function ReceptionPage() {
                       ? (locale === 'ar' ? 'تقسيم الدفع' : 'Payment split')
                       : (locale === 'ar' ? 'طريقة السداد' : 'Payment method')}
                   </p>
-                  {paymentRows.length === 1 ? (
-                    <Button type="button" size="sm" variant="outline" onClick={splitPaymentTarget} disabled={paymentTarget <= 0}>
-                      <Plus className="h-3.5 w-3.5" />
-                      {locale === 'ar' ? 'تقسيم الدفع' : 'Split payment'}
-                    </Button>
-                  ) : (
-                    <Button type="button" size="sm" variant="ghost" onClick={fillPaymentTarget} disabled={paymentTarget <= 0}>
-                      {locale === 'ar' ? 'المبلغ كاملاً' : 'Fill full amount'}
-                    </Button>
-                  )}
+                  <div className="flex items-center gap-2">
+                    {canDiscount ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setActionTarget((current) => (current ? { ...current, mode: 'discount' } : current))}
+                      >
+                        <Percent className="h-3.5 w-3.5" />
+                        {locale === 'ar' ? 'خصم' : 'Discount'}
+                      </Button>
+                    ) : null}
+                    {paymentRows.length === 1 ? (
+                      <Button type="button" size="sm" variant="outline" onClick={splitPaymentTarget} disabled={paymentTarget <= 0}>
+                        <Plus className="h-3.5 w-3.5" />
+                        {locale === 'ar' ? 'تقسيم الدفع' : 'Split payment'}
+                      </Button>
+                    ) : (
+                      <Button type="button" size="sm" variant="ghost" onClick={fillPaymentTarget} disabled={paymentTarget <= 0}>
+                        {locale === 'ar' ? 'المبلغ كاملاً' : 'Fill full amount'}
+                      </Button>
+                    )}
+                  </div>
                 </div>
                 <div className="space-y-2">
                   {paymentRows.map((row) => (

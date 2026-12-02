@@ -84,6 +84,7 @@ export default function App() {
           <Route path="/pharmacy" element={guard('prescriptions.view', <PharmacyPage />)} />
           <Route path="/billing" element={guard('billing.view', <BillingPage />)} />
           <Route path="/insurance" element={guard('insurance.view', <InsurancePage />)} />
+          <Route path="/insurance/:providerId" element={guard('insurance.view', <InsurancePage />)} />
           <Route path="/laboratory" element={guard('laboratory.view', <LaboratoryPage />)} />
           <Route path="/radiology" element={guard('radiology.view', <RadiologyPage />)} />
 
