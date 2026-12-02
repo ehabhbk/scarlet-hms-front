@@ -36,6 +36,7 @@ import { SurgeryPage } from '@/pages/SurgeryPage'
 import { EmployeesPage } from '@/pages/EmployeesPage'
 import { InpatientPage } from '@/pages/InpatientPage'
 import { InsuranceContractsPage } from '@/pages/InsuranceContractsPage'
+import { InsuranceContractCategoryPage } from '@/pages/InsuranceContractCategoryPage'
 import { LabDevicesPage } from '@/pages/LabDevicesPage'
 import { InsurancePage } from '@/pages/InsurancePage'
 import { LaboratoryPage } from '@/pages/LaboratoryPage'
@@ -84,6 +85,7 @@ export default function App() {
           <Route path="/pharmacy" element={guard('prescriptions.view', <PharmacyPage />)} />
           <Route path="/billing" element={guard('billing.view', <BillingPage />)} />
           <Route path="/insurance" element={guard('insurance.view', <InsurancePage />)} />
+          <Route path="/insurance/:providerId/contracts/:category" element={guard('insurance.view', <InsuranceContractCategoryPage />)} />
           <Route path="/insurance/:providerId" element={guard('insurance.view', <InsurancePage />)} />
           <Route path="/insurance/:providerId/:tab" element={guard('insurance.view', <InsurancePage />)} />
           <Route path="/laboratory" element={guard('laboratory.view', <LaboratoryPage />)} />

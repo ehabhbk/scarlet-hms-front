@@ -92,10 +92,14 @@ export function InsurancePage() {
 
   useEffect(() => {
     if (!tabParam) return
-    if (['service', 'lab', 'radiology', 'pharmacy', 'classes', 'claims', 'subsidiaries', 'relations'].includes(tabParam)) {
+    if (['service', 'lab', 'radiology', 'pharmacy'].includes(tabParam)) {
+      if (manageId) navigate(`/insurance/${manageId}/contracts/${tabParam}`, { replace: true })
+      return
+    }
+    if (['classes', 'claims', 'subsidiaries', 'relations'].includes(tabParam)) {
       setManageTab(tabParam as ManageTab)
     }
-  }, [tabParam])
+  }, [tabParam, manageId, navigate])
 
   const [providerForm, setProviderForm] = useState({
     name: '',
@@ -152,11 +156,11 @@ export function InsurancePage() {
     toast.success(locale === 'ar' ? 'تم تصدير المطالبات' : 'Claims exported')
   }
 
-  const exportContract = async (contractId: number, contractNumber: string, type: 'csv' | 'pdf') => {
-    const { data } = await api.get(`/insurance-contracts/${contractId}/${type}`, { responseType: 'blob' })
+  const exportContract = async (contractId: number, contractNumber: string, type: 'csv' | 'pdf', category?: string) => {
+    const { data } = await api.get(`/insurance-contracts/${contractId}/${type}`, { params: category ? { category } : undefined, responseType: 'blob' })
     triggerDownload(
       new Blob([data], { type: type === 'pdf' ? 'application/pdf' : 'text/csv' }),
-      `insurance-contract-${contractNumber}.${type}`,
+      `insurance-contract-${contractNumber}${category ? `-${category}` : ''}.${type}`,
     )
   }
 
@@ -661,13 +665,13 @@ export function InsurancePage() {
               </Button>
               {contract ? (
                 <>
-                  <Button size="sm" variant="outline" onClick={() => void exportContract(contract.id, contract.contract_number, 'csv')}>
+                  <Button size="sm" variant="outline" onClick={() => void exportContract(contract.id, contract.contract_number, 'csv', category)}>
                     <Download className="h-3.5 w-3.5" />
                     {locale === 'ar' ? 'تصدير إكسل' : 'Export Excel'}
                   </Button>
-                  <Button size="sm" variant="outline" onClick={() => void exportContract(contract.id, contract.contract_number, 'pdf')}>
+                  <Button size="sm" variant="outline" onClick={() => void exportContract(contract.id, contract.contract_number, 'pdf', category)}>
                     <FileDown className="h-3.5 w-3.5" />
-                    {locale === 'ar' ? 'إدارة PDF' : 'Manage PDF'}
+                    {locale === 'ar' ? 'تصدير PDF' : 'Export PDF'}
                   </Button>
                 </>
               ) : null}
@@ -1311,6 +1315,10 @@ export function InsurancePage() {
                       setShowAddRelation(false)
                       return
                     }
+                    if (['service', 'lab', 'radiology', 'pharmacy'].includes(next)) {
+                      if (manageId) navigate(`/insurance/${manageId}/contracts/${next}`)
+                      return
+                    }
                     setManageTab(next)
                     if (manageId) navigate(`/insurance/${manageId}/${next}`, { replace: true })
                     if (value === 'claims') setClaimExportOpen(true)
@@ -1368,16 +1376,16 @@ export function InsurancePage() {
       >
         {optionsProvider ? (
           <div className="grid gap-2 sm:grid-cols-2">
-            <Button variant="outline" className="justify-start" onClick={() => { navigate(`/insurance/${optionsProvider.id}/service`); setOptionsProvider(null) }}>
+            <Button variant="outline" className="justify-start" onClick={() => { navigate(`/insurance/${optionsProvider.id}/contracts/service`); setOptionsProvider(null) }}>
               <Building2 className="h-4 w-4" /> {locale === 'ar' ? 'عقود الخدمات' : 'Service contracts'}
             </Button>
-            <Button variant="outline" className="justify-start" onClick={() => { navigate(`/insurance/${optionsProvider.id}/lab`); setOptionsProvider(null) }}>
+            <Button variant="outline" className="justify-start" onClick={() => { navigate(`/insurance/${optionsProvider.id}/contracts/lab`); setOptionsProvider(null) }}>
               <FlaskConical className="h-4 w-4" /> {locale === 'ar' ? 'عقود المختبر' : 'Lab contracts'}
             </Button>
-            <Button variant="outline" className="justify-start" onClick={() => { navigate(`/insurance/${optionsProvider.id}/radiology`); setOptionsProvider(null) }}>
+            <Button variant="outline" className="justify-start" onClick={() => { navigate(`/insurance/${optionsProvider.id}/contracts/radiology`); setOptionsProvider(null) }}>
               <ScanLine className="h-4 w-4" /> {locale === 'ar' ? 'عقود الأشعة' : 'Radiology contracts'}
             </Button>
-            <Button variant="outline" className="justify-start" onClick={() => { navigate(`/insurance/${optionsProvider.id}/pharmacy`); setOptionsProvider(null) }}>
+            <Button variant="outline" className="justify-start" onClick={() => { navigate(`/insurance/${optionsProvider.id}/contracts/pharmacy`); setOptionsProvider(null) }}>
               <Pill className="h-4 w-4" /> {locale === 'ar' ? 'عقود الصيدلية' : 'Pharmacy contracts'}
             </Button>
             <Button variant="outline" className="justify-start" onClick={() => { setRelationsProvider(optionsProvider); setShowAddRelation(false); setOptionsProvider(null) }}>

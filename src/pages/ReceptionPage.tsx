@@ -1193,14 +1193,16 @@ export function ReceptionPage() {
   })
 
   const deletePaymentMutation = useMutation({
-    mutationFn: async (visit: ReceptionVisit) => {
-      const { data } = await api.delete<ApiEnvelope<ReceptionVisit>>(`/reception/visits/${visit.id}/payment`)
+    mutationFn: async ({ visit, itemId }: { visit: ReceptionVisit; itemId?: number }) => {
+      const { data } = await api.delete<ApiEnvelope<ReceptionVisit>>(`/reception/visits/${visit.id}/payment`, {
+        data: itemId ? { item_id: itemId } : undefined,
+      })
       return data.data
     },
     onSuccess: () => {
       setDeleteTarget(null)
       invalidateReception()
-      toast.success(locale === 'ar' ? 'تم حذف الدفعات' : 'Payments deleted')
+      toast.success(locale === 'ar' ? 'تم حذف الدفعة' : 'Payment deleted')
     },
     onError: (error) => toast.error(parseApiError(error).message),
   })
@@ -3220,7 +3222,7 @@ export function ReceptionPage() {
               <Button
                 variant="outline"
                 className="w-full justify-start"
-                onClick={() => deletePaymentMutation.mutate(deleteTarget.visit)}
+                onClick={() => deletePaymentMutation.mutate({ visit: deleteTarget.visit, itemId: deleteTarget.item.id })}
                 loading={deletePaymentMutation.isPending}
               >
                 <Trash2 className="h-4 w-4" />
