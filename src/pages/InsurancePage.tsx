@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useParams } from 'react-router-dom'
@@ -13,8 +13,10 @@ import {
   FlaskConical,
   Network,
   Phone,
+  Pencil,
   Pill,
   Plus,
+  Upload,
   ReceiptText,
   ScanLine,
   Shield,
@@ -46,7 +48,7 @@ import type {
   Service,
 } from '@/lib/types'
 
-type ManageTab = 'service' | 'lab' | 'radiology' | 'pharmacy' | 'claims' | 'subsidiaries' | 'relations'
+type ManageTab = 'service' | 'lab' | 'radiology' | 'pharmacy' | 'classes' | 'claims' | 'subsidiaries' | 'relations'
 
 const moneyNumber = (value: number) => Math.round(value * 100) / 100
 
@@ -77,13 +79,24 @@ export function InsurancePage() {
   const queryClient = useQueryClient()
   const canManage = usePermission('insurance.manage')
   const navigate = useNavigate()
-  const { providerId: providerIdParam } = useParams<{ providerId?: string }>()
+  const { providerId: providerIdParam, tab: tabParam } = useParams<{ providerId?: string; tab?: string }>()
   const manageId = providerIdParam && Number.isFinite(Number(providerIdParam)) ? Number(providerIdParam) : null
 
   const [tab, setTab] = useState<'companies' | 'policies' | 'claims'>('companies')
   const [page, setPage] = useState(1)
   const [addOpen, setAddOpen] = useState(false)
-  const [manageTab, setManageTab] = useState<ManageTab>('service')
+  const [manageTab, setManageTab] = useState<ManageTab>(
+    tabParam && ['service', 'lab', 'radiology', 'pharmacy', 'classes', 'claims', 'subsidiaries', 'relations'].includes(tabParam)
+      ? (tabParam as ManageTab)
+      : 'service',
+  )
+
+  useEffect(() => {
+    if (!tabParam) return
+    if (['service', 'lab', 'radiology', 'pharmacy', 'classes', 'claims', 'subsidiaries', 'relations'].includes(tabParam)) {
+      setManageTab(tabParam as ManageTab)
+    }
+  }, [tabParam])
 
   const [providerForm, setProviderForm] = useState({
     name: '',
@@ -102,6 +115,14 @@ export function InsurancePage() {
   })
   const [subsidiaryForm, setSubsidiaryForm] = useState({ name: '', code: '', contact_phone: '' })
   const [relationForm, setRelationForm] = useState({ related_provider_id: '', relation_type: 'sister', label: '', notes: '', patient_share_percent: '0', company_share_percent: '100' })
+  const [classForm, setClassForm] = useState({ name: '', patient_share_percent: '0', company_share_percent: '100' })
+  const [editingContractItem, setEditingContractItem] = useState<InsuranceContractService | null>(null)
+  const [contractItemForm, setContractItemForm] = useState({
+    price: '',
+    patient_share_percent: '',
+    company_share_percent: '',
+    requires_approval: false,
+  })
   const [claimExportOpen, setClaimExportOpen] = useState(false)
   const [claimExportStart, setClaimExportStart] = useState('')
   const [claimExportEnd, setClaimExportEnd] = useState('')
@@ -393,8 +414,74 @@ export function InsurancePage() {
     onError: (error) => toast.error(parseApiError(error).message),
   })
 
+  const addClassMutation = useMutation({
+    mutationFn: async () => {
+      if (!manageId) throw new Error('No provider selected')
+      const { data } = await api.post(`/insurance-providers/${manageId}/classes`, {
+        name: classForm.name.trim(),
+        patient_share_percent: Number(classForm.patient_share_percent || 0),
+        company_share_percent: Number(classForm.company_share_percent || 0),
+        is_active: true,
+      })
+      return data.data
+    },
+    onSuccess: () => {
+      setClassForm({ name: '', patient_share_percent: '0', company_share_percent: '100' })
+      invalidateInsurance()
+      toast.success(locale === 'ar' ? 'تمت إضافة الفئة' : 'Class added')
+    },
+    onError: (error) => toast.error(parseApiError(error).message),
+  })
+
+  const deleteClassMutation = useMutation({
+    mutationFn: async (classId: number) => {
+      if (!manageId) throw new Error('No provider selected')
+      await api.delete(`/insurance-providers/${manageId}/classes/${classId}`)
+    },
+    onSuccess: () => {
+      invalidateInsurance()
+      toast.success(locale === 'ar' ? 'تم حذف الفئة' : 'Class deleted')
+    },
+    onError: (error) => toast.error(parseApiError(error).message),
+  })
+
+  const importContractMutation = useMutation({
+    mutationFn: async (category: 'service' | 'lab' | 'radiology' | 'pharmacy') => {
+      if (!manageId) throw new Error('No provider selected')
+      const { data } = await api.post(`/insurance-providers/${manageId}/contracts/import`, {
+        category,
+        replace_existing: false,
+      })
+      return data.data
+    },
+    onSuccess: () => {
+      invalidateInsurance()
+      toast.success(locale === 'ar' ? 'تم استيراد عناصر العقد' : 'Contract items imported')
+    },
+    onError: (error) => toast.error(parseApiError(error).message),
+  })
+
+  const updateContractItemMutation = useMutation({
+    mutationFn: async () => {
+      if (!editingContractItem) throw new Error('No item selected')
+      const { data } = await api.patch(`/insurance-contract-services/${editingContractItem.id}`, {
+        price: contractItemForm.price === '' ? 0 : Number(contractItemForm.price),
+        patient_share_percent: contractItemForm.patient_share_percent === '' ? 0 : Number(contractItemForm.patient_share_percent),
+        company_share_percent: contractItemForm.company_share_percent === '' ? 0 : Number(contractItemForm.company_share_percent),
+        requires_approval: contractItemForm.requires_approval,
+      })
+      return data.data
+    },
+    onSuccess: () => {
+      setEditingContractItem(null)
+      invalidateInsurance()
+      toast.success(locale === 'ar' ? 'تم تحديث عنصر العقد' : 'Contract item updated')
+    },
+    onError: (error) => toast.error(parseApiError(error).message),
+  })
+
   const openManage = (id: number) => {
-    navigate(`/insurance/${id}`)
+    navigate(`/insurance/${id}/service`)
     setManageTab('service')
     setItemForm({ item_id: '', price: '', patient_share_percent: '', company_share_percent: '' })
     setSubsidiaryForm({ name: '', code: '', contact_phone: '' })
@@ -428,6 +515,81 @@ export function InsurancePage() {
     }))
   }
 
+  const renderClasses = () => {
+    const classes = provider?.classes ?? []
+    return (
+      <div className="space-y-4">
+        <div className="rounded-xl border border-line bg-surface-muted/20 p-3">
+          <p className="mb-2 flex items-center gap-2 text-xs font-extrabold text-ink">
+            <Shield className="h-4 w-4 text-scarlet-700" />
+            {locale === 'ar' ? 'إضافة فئة تأمين (A / B / ...)' : 'Add insurance class (A / B / ...)'}
+          </p>
+          <div className="grid gap-2 sm:grid-cols-3">
+            <Field label={locale === 'ar' ? 'اسم الفئة' : 'Class name'}>
+              <Input value={classForm.name} onChange={(event) => setClassForm({ ...classForm, name: event.target.value })} placeholder={locale === 'ar' ? 'مثال: A' : 'e.g. A'} />
+            </Field>
+            <Field label={locale === 'ar' ? 'تحمل المريض %' : 'Patient share %'}>
+              <Input type="number" min={0} max={100} value={classForm.patient_share_percent}
+                onChange={(event) => {
+                  const v = event.target.value
+                  setClassForm({ ...classForm, patient_share_percent: v, company_share_percent: v === '' ? '' : String(moneyNumber(100 - Number(v))) })
+                }} />
+            </Field>
+            <Field label={locale === 'ar' ? 'تحمل الشركة %' : 'Company share %'}>
+              <Input type="number" min={0} max={100} value={classForm.company_share_percent}
+                onChange={(event) => {
+                  const v = event.target.value
+                  setClassForm({ ...classForm, company_share_percent: v, patient_share_percent: v === '' ? '' : String(moneyNumber(100 - Number(v))) })
+                }} />
+            </Field>
+          </div>
+          <div className="mt-2 flex justify-end">
+            <Button size="sm" onClick={() => addClassMutation.mutate()} loading={addClassMutation.isPending}
+              disabled={!classForm.name.trim() || Math.abs(Number(classForm.patient_share_percent || 0) + Number(classForm.company_share_percent || 0) - 100) > 0.01}>
+              <Plus className="h-3.5 w-3.5" />
+              {locale === 'ar' ? 'إضافة فئة' : 'Add class'}
+            </Button>
+          </div>
+        </div>
+
+        <div className="overflow-hidden rounded-xl border border-line">
+          {classes.length === 0 ? (
+            <p className="px-4 py-8 text-center text-sm text-ink-muted">
+              {locale === 'ar' ? 'لا توجد فئات. أضف فئات مثل A أو B لتحديد نسب التحمل.' : 'No classes. Add classes like A or B to define share percentages.'}
+            </p>
+          ) : (
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>{locale === 'ar' ? 'الفئة' : 'Class'}</th>
+                  <th>{locale === 'ar' ? 'تحمل المريض' : 'Patient share'}</th>
+                  <th>{locale === 'ar' ? 'تحمل الشركة' : 'Company share'}</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {classes.map((cls) => (
+                  <tr key={cls.id}>
+                    <td className="font-extrabold text-ink">{cls.name}</td>
+                    <td className="tabular-nums">{Number(cls.patient_share_percent)}%</td>
+                    <td className="tabular-nums">{Number(cls.company_share_percent)}%</td>
+                    <td className="text-end">
+                      {canManage ? (
+                        <Button variant="ghost" size="icon" onClick={() => deleteClassMutation.mutate(cls.id)} loading={deleteClassMutation.isPending}>
+                          <Trash2 className="h-4 w-4 text-danger-600" />
+                        </Button>
+                      ) : null}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </div>
+    )
+  }
+
   const renderContractSection = (category: 'service' | 'lab' | 'radiology' | 'pharmacy') => {
     const items = contractItems.filter((item) => (item.category ?? 'service') === category)
     const contract = provider?.contracts?.find((entry) => (entry.services ?? []).some((service) => (service.category ?? 'service') === category))
@@ -443,6 +605,16 @@ export function InsurancePage() {
               {locale === 'ar' ? `إضافة عنصر إلى ${title}` : `Add item to ${title}`}
             </p>
             <div className="flex flex-wrap items-center gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => importContractMutation.mutate(category)}
+                loading={importContractMutation.isPending}
+                disabled={! provider}
+              >
+                <Upload className="h-3.5 w-3.5" />
+                {locale === 'ar' ? 'استيراد الكل' : 'Import all'}
+              </Button>
               <Button
                 size="sm"
                 variant="outline"
@@ -535,6 +707,7 @@ export function InsurancePage() {
                   <th>{locale === 'ar' ? 'السعر' : 'Price'}</th>
                   <th>{locale === 'ar' ? 'تحمل المريض' : 'Patient'}</th>
                   <th>{locale === 'ar' ? 'تحمل الشركة' : 'Company'}</th>
+                  <th>{locale === 'ar' ? 'موافقة' : 'Approval'}</th>
                   <th />
                 </tr>
               </thead>
@@ -546,17 +719,40 @@ export function InsurancePage() {
                     <td className="tabular-nums">{money(Number(item.price))}</td>
                     <td className="tabular-nums">{Number(item.patient_share_percent ?? 0)}%</td>
                     <td className="tabular-nums">{Number(item.company_share_percent ?? 0)}%</td>
+                    <td>
+                      <Badge tone={item.requires_approval ? 'warning' : 'neutral'}>
+                        {item.requires_approval ? (locale === 'ar' ? 'يتطلب موافقة' : 'Required') : (locale === 'ar' ? 'لا' : 'No')}
+                      </Badge>
+                    </td>
                     <td className="text-end">
                       {canManage ? (
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          onClick={() => deleteContractItemMutation.mutate(item)}
-                          loading={deleteContractItemMutation.isPending}
-                          title={locale === 'ar' ? 'حذف' : 'Delete'}
-                        >
-                          <Trash2 className="h-4 w-4 text-danger-600" />
-                        </Button>
+                        <div className="flex justify-end gap-1">
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            onClick={() => {
+                              setEditingContractItem(item)
+                              setContractItemForm({
+                                price: String(item.price ?? ''),
+                                patient_share_percent: String(item.patient_share_percent ?? ''),
+                                company_share_percent: String(item.company_share_percent ?? ''),
+                                requires_approval: Boolean(item.requires_approval),
+                              })
+                            }}
+                            title={locale === 'ar' ? 'تعديل' : 'Edit'}
+                          >
+                            <Pencil className="h-4 w-4 text-scarlet-700" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            onClick={() => deleteContractItemMutation.mutate(item)}
+                            loading={deleteContractItemMutation.isPending}
+                            title={locale === 'ar' ? 'حذف' : 'Delete'}
+                          >
+                            <Trash2 className="h-4 w-4 text-danger-600" />
+                          </Button>
+                        </div>
                       ) : null}
                     </td>
                   </tr>
@@ -1074,13 +1270,16 @@ export function InsurancePage() {
                     { id: 'lab', label: locale === 'ar' ? 'عقود الفحوصات' : 'Lab contracts', count: contractItems.filter((item) => item.category === 'lab').length },
                     { id: 'radiology', label: locale === 'ar' ? 'عقود الاشعة' : 'Radiology contracts', count: contractItems.filter((item) => item.category === 'radiology').length },
                     { id: 'pharmacy', label: locale === 'ar' ? 'عقود الصيدلية' : 'Pharmacy contracts', count: contractItems.filter((item) => item.category === 'pharmacy').length },
+                    { id: 'classes', label: locale === 'ar' ? 'الفئات' : 'Classes', count: provider.classes?.length ?? 0 },
                     { id: 'claims', label: locale === 'ar' ? 'المطالبة' : 'Claims', count: provider.claims?.length ?? 0 },
                     { id: 'subsidiaries', label: locale === 'ar' ? 'الشركات الفرعية' : 'Subsidiaries', count: provider.subsidiaries?.length ?? 0 },
                     { id: 'relations', label: locale === 'ar' ? 'العلاقات' : 'Relations', count: provider.relations?.length ?? 0 },
                   ]}
                   value={manageTab}
                   onChange={(value) => {
-                    setManageTab(value as ManageTab)
+                    const next = value as ManageTab
+                    setManageTab(next)
+                    if (manageId) navigate(`/insurance/${manageId}/${next}`, { replace: true })
                     if (value === 'claims') setClaimExportOpen(true)
                   }}
                 />
@@ -1089,6 +1288,7 @@ export function InsurancePage() {
                 {manageTab === 'lab' ? renderContractSection('lab') : null}
                 {manageTab === 'radiology' ? renderContractSection('radiology') : null}
                 {manageTab === 'pharmacy' ? renderContractSection('pharmacy') : null}
+                {manageTab === 'classes' ? renderClasses() : null}
                 {manageTab === 'claims' ? renderClaims() : null}
                 {manageTab === 'subsidiaries' ? renderSubsidiaries() : null}
                 {manageTab === 'relations' ? renderRelations() : null}
@@ -1128,6 +1328,44 @@ export function InsurancePage() {
             {locale === 'ar' ? 'نسخ العقد' : 'Copy contract'}
           </Button>
         </div>
+      </Modal>
+
+      <Modal
+        open={Boolean(editingContractItem)}
+        onClose={() => setEditingContractItem(null)}
+        title={locale === 'ar' ? 'تعديل عنصر العقد' : 'Edit contract item'}
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setEditingContractItem(null)}>{locale === 'ar' ? 'إلغاء' : 'Cancel'}</Button>
+            <Button onClick={() => updateContractItemMutation.mutate()} loading={updateContractItemMutation.isPending}>
+              <Check className="h-4 w-4" />
+              {locale === 'ar' ? 'حفظ' : 'Save'}
+            </Button>
+          </>
+        }
+      >
+        {editingContractItem ? (
+          <div className="space-y-3">
+            <p className="rounded-xl bg-surface-muted/50 px-3 py-2 text-xs font-bold text-ink">
+              {editingContractItem.service_code} · {editingContractItem.service_name}
+            </p>
+            <Field label={locale === 'ar' ? 'السعر' : 'Price'}>
+              <Input type="number" min={0} value={contractItemForm.price} onChange={(event) => setContractItemForm({ ...contractItemForm, price: event.target.value })} />
+            </Field>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label={locale === 'ar' ? 'تحمل المريض %' : 'Patient share %'}>
+                <Input type="number" min={0} max={100} value={contractItemForm.patient_share_percent} onChange={(event) => setContractItemForm({ ...contractItemForm, patient_share_percent: event.target.value })} />
+              </Field>
+              <Field label={locale === 'ar' ? 'تحمل الشركة %' : 'Company share %'}>
+                <Input type="number" min={0} max={100} value={contractItemForm.company_share_percent} onChange={(event) => setContractItemForm({ ...contractItemForm, company_share_percent: event.target.value })} />
+              </Field>
+            </div>
+            <label className="flex items-center gap-2 rounded-lg border border-line bg-surface p-2.5 text-xs font-semibold text-ink">
+              <input type="checkbox" checked={contractItemForm.requires_approval} onChange={(event) => setContractItemForm({ ...contractItemForm, requires_approval: event.target.checked })} />
+              {locale === 'ar' ? 'يتطلب موافقة الشركة قبل تقديم الخدمة' : 'Requires company approval before service'}
+            </label>
+          </div>
+        ) : null}
       </Modal>
 
       <Modal

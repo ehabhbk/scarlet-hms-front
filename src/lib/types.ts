@@ -613,6 +613,17 @@ export interface InsuranceProvider {
   relations?: InsuranceProviderRelation[]
   contract_items?: InsuranceContractService[]
   coverages?: InsuranceProviderCoverage[]
+  classes?: InsuranceProviderClass[]
+}
+
+export interface InsuranceProviderClass {
+  id: number
+  insurance_provider_id: number
+  name: string
+  patient_share_percent: number
+  company_share_percent: number
+  is_active: boolean
+  created_at?: string
 }
 
 export interface InsuranceProviderCoverage {
@@ -658,6 +669,8 @@ export interface PatientInsurance {
   guarantor_name?: string | null
   insurance_relation_type?: string | null
   insurance_subsidiary_id?: number | null
+  insurance_class_id?: number | null
+  insurance_class?: InsuranceProviderClass | null
   valid_from?: string | null
   valid_to?: string | null
   status: string
@@ -1209,6 +1222,8 @@ export interface ReceptionVisit {
     guarantor_name?: string | null
     insurance_relation_type?: string | null
     insurance_subsidiary_id?: number | null
+    insurance_class_id?: number | null
+    insurance_class_name?: string | null
   }
   patient_name: string
   department: {
@@ -1338,6 +1353,7 @@ export interface InsuranceContractService {
   price: number
   patient_share_percent?: number | null
   company_share_percent?: number | null
+  requires_approval?: boolean
 }
 
 export interface LabDevice {

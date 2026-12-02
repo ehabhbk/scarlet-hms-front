@@ -24,6 +24,7 @@ import {
   Receipt,
   ScanLine,
   Search,
+  Shield,
   Square,
   Stethoscope,
   Ticket,
@@ -74,6 +75,7 @@ type PatientForm = {
   insurance_provider_id: string
   policy_number: string
   guarantor_name: string
+  insurance_class_id: string
 }
 
 type AddKind = 'service' | 'lab' | 'radiology'
@@ -122,6 +124,7 @@ const emptyPatient: PatientForm = {
   insurance_provider_id: '',
   policy_number: '',
   guarantor_name: '',
+  insurance_class_id: '',
 }
 
 const emptyCatalog: CatalogForm = { name_ar: '', name_en: '', price: '', code: '' }
@@ -234,8 +237,10 @@ export function ReceptionPage() {
   const [pinnedVisit, setPinnedVisit] = useState<ReceptionVisit | null>(null)
   const [insuranceRelationType, setInsuranceRelationType] = useState('')
   const [insuranceSubsidiaryId, setInsuranceSubsidiaryId] = useState('')
+  const [insuranceClassId, setInsuranceClassId] = useState('')
   const [editInsuranceRelationType, setEditInsuranceRelationType] = useState('')
   const [editInsuranceSubsidiaryId, setEditInsuranceSubsidiaryId] = useState('')
+  const [editInsuranceClassId, setEditInsuranceClassId] = useState('')
 
   const [addKind, setAddKind] = useState<AddKind | null>(null)
   const [serviceIds, setServiceIds] = useState<number[]>([])
@@ -254,6 +259,17 @@ export function ReceptionPage() {
     discount_type: 'percent' as DiscountInput['type'],
     discount_value: '',
   })
+  const [payModal, setPayModal] = useState<{
+    scope: 'item' | 'section'
+    kind?: AddKind
+    entries: Array<{ item: ReceptionVisitItem; visit: ReceptionVisit }>
+  } | null>(null)
+  const [payDiscountStep, setPayDiscountStep] = useState(false)
+  const [payDiscountForm, setPayDiscountForm] = useState<{ discount_type: DiscountInput['type']; discount_value: string }>({
+    discount_type: 'percent',
+    discount_value: '',
+  })
+  const [payQuantityDraft, setPayQuantityDraft] = useState<string>('1')
 
   const [shiftForm, setShiftForm] = useState({ opening_balance: '', notes: '' })
   const [catalogKind] = useState<CatalogKind>('services')
@@ -263,6 +279,8 @@ export function ReceptionPage() {
   const [payAllOpen, setPayAllOpen] = useState(false)
   const [payAllRows, setPayAllRows] = useState<PaymentRow[]>([newPaymentRow()])
   const [payAllPrint, setPayAllPrint] = useState(false)
+  const [payAllDiscountStep, setPayAllDiscountStep] = useState(false)
+  const [payAllDiscountForm, setPayAllDiscountForm] = useState<{ discount_type: DiscountInput['type']; discount_value: string }>({ discount_type: 'percent', discount_value: '' })
   const [cashModalOpen, setCashModalOpen] = useState(false)
   const [reportModalOpen, setReportModalOpen] = useState(false)
   const [clinicReportOpen, setClinicReportOpen] = useState(false)
@@ -642,10 +660,8 @@ export function ReceptionPage() {
     const price = item.is_price_variable ? (draftPrices[item.key] ?? item.price) : item.price
     return sum + price * quantity
   }, 0))
-  const paymentTarget = actionTarget
-    ? actionTarget.item
-      ? moneyNumber(Math.max(0, Number(actionTarget.item.patient_amount || 0) - Number(actionTarget.item.paid_amount || 0)))
-      : moneyNumber(Number(actionTarget.visit.patient_amount ?? actionTarget.visit.amount ?? 0))
+  const paymentTarget = payModal
+    ? moneyNumber(payModal.entries.reduce((sum, { item }) => sum + Math.max(0, Number(item.patient_amount || 0) - Number(item.paid_amount || 0)), 0))
     : 0
   const resolvedPaymentRows = resolvedPaymentRowsFn(paymentRows, paymentTarget)
   const paidTotal = moneyNumber(resolvedPaymentRows.reduce((sum, row) => sum + (Number(row.amount) || 0), 0))
@@ -883,28 +899,6 @@ export function ReceptionPage() {
     onError: (error) => toast.error(parseApiError(error).message),
   })
 
-  const paySectionMutation = useMutation({
-    mutationFn: async (kind: AddKind) => {
-      const unpaid = assignedItems.filter(({ item }) => item.type === kind && Number(item.paid_amount || 0) < Number(item.patient_amount || 0) - 0.01)
-      if (!unpaid.length) throw new Error('No unpaid items')
-      const methodId = methods[0]?.id
-      if (!methodId) throw new Error('No payment method')
-      for (const { item, visit } of unpaid) {
-        const remaining = Math.max(0, Number(item.patient_amount || 0) - Number(item.paid_amount || 0))
-        if (remaining <= 0.01) continue
-        await api.post(`/reception/visits/${visit.id}/payments`, {
-          item_id: item.id,
-          payments: [{ payment_method_id: methodId, amount: remaining }],
-        })
-      }
-    },
-    onSuccess: () => {
-      invalidateReception()
-      toast.success(locale === 'ar' ? 'تم السداد' : 'Payments collected')
-    },
-    onError: (error) => toast.error(parseApiError(error).message),
-  })
-
   const registerMutation = useMutation({
     mutationFn: async () => {
       const { data } = await api.post<ApiEnvelope<ReceptionVisit>>('/reception/visits', {
@@ -919,11 +913,15 @@ export function ReceptionPage() {
         guarantor_name: patientForm.guarantor_name.trim() || null,
         insurance_relation_type: insuranceRelationType || null,
         insurance_subsidiary_id: insuranceSubsidiaryId ? Number(insuranceSubsidiaryId) : null,
+        insurance_class_id: insuranceClassId ? Number(insuranceClassId) : null,
       })
       return data.data
     },
     onSuccess: (visit) => {
       setPatientForm(emptyPatient)
+      setInsuranceRelationType('')
+      setInsuranceSubsidiaryId('')
+      setInsuranceClassId('')
       setPatientFormOpen(false)
       setSelectedPatientId(visit.patient.id ?? null)
       invalidateReception()
@@ -991,28 +989,128 @@ export function ReceptionPage() {
 
   const collectPaymentMutation = useMutation({
     mutationFn: async () => {
-      if (! actionTarget) throw new Error('No receipt selected')
-      const { data } = await api.post<ApiEnvelope<ReceptionVisit>>(
-        `/reception/visits/${actionTarget.visit.id}/payments`,
-        {
-          item_id: actionTarget.item?.id,
-          payments: resolvedPaymentRows
-            .filter((row) => Number(row.amount) > 0)
-            .map((row) => ({
-              payment_method_id: Number(row.payment_method_id),
-              amount: Number(row.amount),
-            })),
-        },
-      )
-      return data.data
+      if (!payModal || payModal.entries.length === 0) throw new Error('No payment target')
+      const rows = resolvedPaymentRows.filter((row) => Number(row.amount) > 0 && row.payment_method_id)
+      if (rows.length === 0) throw new Error('No payment rows')
+
+      // Allocate total payment rows across items in order of remaining due.
+      const entries = payModal.entries.map(({ item, visit }) => ({
+        item,
+        visit,
+        remaining: moneyNumber(Math.max(0, Number(item.patient_amount || 0) - Number(item.paid_amount || 0))),
+      })).filter((entry) => entry.remaining > 0.01)
+
+      const totalRemaining = moneyNumber(entries.reduce((sum, e) => sum + e.remaining, 0))
+      const resultVisits: ReceptionVisit[] = []
+
+      // Build per-item payment allocations.
+      const allocations = new Map<number, Array<{ payment_method_id: number; amount: number }>>()
+      for (const entry of entries) allocations.set(entry.item.id, [])
+
+      // Distribute each payment row across items proportionally by remaining.
+      for (const row of rows) {
+        let rowAmount = moneyNumber(Number(row.amount))
+        for (let i = 0; i < entries.length; i++) {
+          const entry = entries[i]
+          const share = i === entries.length - 1
+            ? rowAmount
+            : moneyNumber((Number(row.amount) * entry.remaining) / (totalRemaining || 1))
+          const amount = Math.min(rowAmount, Math.max(0, share))
+          if (amount > 0.01) {
+            allocations.get(entry.item.id)!.push({ payment_method_id: Number(row.payment_method_id), amount: moneyNumber(amount) })
+            rowAmount = moneyNumber(rowAmount - amount)
+          }
+        }
+      }
+
+      // Merge same-method allocations per item and post.
+      for (const entry of entries) {
+        const raw = allocations.get(entry.item.id) ?? []
+        const merged = new Map<number, number>()
+        for (const p of raw) merged.set(p.payment_method_id, moneyNumber((merged.get(p.payment_method_id) ?? 0) + p.amount))
+        const payments = [...merged.entries()]
+          .map(([payment_method_id, amount]) => ({ payment_method_id, amount: moneyNumber(amount) }))
+          .filter((p) => p.amount > 0.01)
+        if (payments.length === 0) continue
+        // Adjust last payment to match exact remaining to avoid rounding drift.
+        const sum = moneyNumber(payments.reduce((s, p) => s + p.amount, 0))
+        const drift = moneyNumber(entry.remaining - sum)
+        if (Math.abs(drift) >= 0.01) payments[payments.length - 1].amount = moneyNumber(payments[payments.length - 1].amount + drift)
+        payments[payments.length - 1].amount = Math.max(0.01, payments[payments.length - 1].amount)
+
+        const { data } = await api.post<ApiEnvelope<ReceptionVisit>>(
+          `/reception/visits/${entry.visit.id}/payments`,
+          { item_id: entry.item.id, payments },
+        )
+        if (data.data) resultVisits.push(data.data)
+      }
+
+      return resultVisits
     },
-    onSuccess: (visit) => {
+    onSuccess: (visits) => {
       const shouldPrint = printAfterCharge
-      setActionTarget(null)
+      setPayModal(null)
+      setPayDiscountStep(false)
       resetPaymentDraft()
       invalidateReception()
       toast.success(locale === 'ar' ? 'تم السداد وتحديث الإيصال' : 'Payment collected and receipt updated')
-      if (shouldPrint || autoPrint) printReceipt(visit)
+      if (shouldPrint || autoPrint) {
+        const unique = [...new Map(visits.map((v) => [v.id, v])).values()]
+        unique.forEach((visit) => printReceipt(visit))
+      }
+    },
+    onError: (error) => toast.error(parseApiError(error).message),
+  })
+
+  const applyPayDiscountMutation = useMutation({
+    mutationFn: async () => {
+      if (!payModal) throw new Error('No payment modal')
+      const targets = payModal.scope === 'item'
+        ? payModal.entries.slice(0, 1)
+        : payModal.entries
+      const discountValue = payDiscountForm.discount_value === '' ? 0 : Number(payDiscountForm.discount_value)
+      const results: Array<{ item: ReceptionVisitItem; visit: ReceptionVisit }> = []
+      for (const target of targets) {
+        const { data } = await api.patch<ApiEnvelope<ReceptionVisit>>(`/reception/items/${target.item.id}`, {
+          discount_type: payDiscountForm.discount_type,
+          discount_value: discountValue,
+        })
+        const updatedItem = data.data?.items?.find((entry) => entry.id === target.item.id) ?? target.item
+        const visit = data.data ?? target.visit
+        results.push({ item: updatedItem, visit })
+      }
+      return results
+    },
+    onSuccess: (results) => {
+      setPayModal((current) => current ? { ...current, entries: results } : current)
+      setPayDiscountStep(false)
+      if (results[0]) setPayQuantityDraft(String(results[0].item.quantity ?? 1))
+      const total = moneyNumber(results.reduce((sum, { item }) => sum + Math.max(0, Number(item.patient_amount || 0) - Number(item.paid_amount || 0)), 0))
+      setPaymentRows([newPaymentRow(methods[0] ? String(methods[0].id) : '', total > 0 ? total.toFixed(2) : '')])
+      invalidateReception()
+      toast.success(locale === 'ar' ? 'تم تطبيق الخصم' : 'Discount applied')
+    },
+    onError: (error) => toast.error(parseApiError(error).message),
+  })
+
+  const applyPayAllDiscountMutation = useMutation({
+    mutationFn: async () => {
+      const value = payAllDiscountForm.discount_value === '' ? 0 : Number(payAllDiscountForm.discount_value)
+      for (const visit of payAllVisits) {
+        for (const item of (visit.items ?? [])) {
+          const remaining = Math.max(0, Number(item.patient_amount || 0) - Number(item.paid_amount || 0))
+          if (remaining <= 0.01) continue
+          await api.patch(`/reception/items/${item.id}`, {
+            discount_type: payAllDiscountForm.discount_type,
+            discount_value: value,
+          })
+        }
+      }
+    },
+    onSuccess: () => {
+      setPayAllDiscountStep(false)
+      invalidateReception()
+      toast.success(locale === 'ar' ? 'تم تطبيق الخصم' : 'Discount applied')
     },
     onError: (error) => toast.error(parseApiError(error).message),
   })
@@ -1125,6 +1223,7 @@ export function ReceptionPage() {
         guarantor_name: editPatientForm.guarantor_name.trim() || null,
         insurance_relation_type: editInsuranceRelationType || null,
         insurance_subsidiary_id: editInsuranceSubsidiaryId ? Number(editInsuranceSubsidiaryId) : null,
+        insurance_class_id: editInsuranceClassId ? Number(editInsuranceClassId) : null,
       })
       return data.data
     },
@@ -1247,9 +1346,11 @@ export function ReceptionPage() {
       insurance_provider_id: patient.insurance_provider_id ? String(patient.insurance_provider_id) : '',
       policy_number: patient.policy_number ?? '',
       guarantor_name: patient.guarantor_name ?? '',
+      insurance_class_id: patient.insurance_class_id ? String(patient.insurance_class_id) : '',
     })
     setEditInsuranceRelationType(patient.insurance_relation_type ?? '')
     setEditInsuranceSubsidiaryId(patient.insurance_subsidiary_id ? String(patient.insurance_subsidiary_id) : '')
+    setEditInsuranceClassId(patient.insurance_class_id ? String(patient.insurance_class_id) : '')
   }
 
   const openWaitingScreen = () => {
@@ -1257,7 +1358,33 @@ export function ReceptionPage() {
     window.open(`/display/${currentUser.branch_id}`, '_blank', 'noopener,noreferrer')
   }
 
+  const openPaymentModal = (
+    entries: Array<{ item: ReceptionVisitItem; visit: ReceptionVisit }>,
+    scope: 'item' | 'section',
+    kind?: AddKind,
+  ) => {
+    const total = moneyNumber(entries.reduce((sum, { item }) => sum + Math.max(0, Number(item.patient_amount || 0) - Number(item.paid_amount || 0)), 0))
+    setPayModal({ scope, kind, entries })
+    setPayDiscountStep(false)
+    setPayQuantityDraft(String(entries[0]?.item.quantity ?? 1))
+    setPaymentRows([newPaymentRow(methods[0] ? String(methods[0].id) : '', total > 0 ? total.toFixed(2) : '')])
+    setPrintAfterCharge(false)
+  }
+
   const openAction = (target: ItemTarget, mode: ActionMode) => {
+    if (mode === 'payment') {
+      openPaymentModal([target], 'item')
+      return
+    }
+    if (mode === 'discount') {
+      openPaymentModal([target], 'item')
+      setPayDiscountStep(true)
+      setPayDiscountForm({
+        discount_type: target.item.discount_type ?? 'percent',
+        discount_value: target.item.discount_value ? String(target.item.discount_value) : '',
+      })
+      return
+    }
     setActionTarget({ ...target, mode })
     setActionForm({
       doctor_id: target.item.doctor_id ? String(target.item.doctor_id) : '',
@@ -1267,24 +1394,13 @@ export function ReceptionPage() {
       discount_type: target.item.discount_type ?? 'percent',
       discount_value: target.item.discount_value ? String(target.item.discount_value) : '',
     })
-
-    if (mode === 'payment') {
-      const existing = target.visit.payments ?? []
-      const itemRemaining = Math.max(0, Number(target.item.patient_amount || 0) - Number(target.item.paid_amount || 0))
-      setPaymentRows(existing.length > 0
-        ? existing.map((payment) => ({
-          key: `pay-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-          payment_method_id: String(methods.find((method) => method.code === payment.code)?.id ?? ''),
-          amount: String(payment.amount),
-        }))
-        : [newPaymentRow(methods[0] ? String(methods[0].id) : '', itemRemaining > 0 ? String(itemRemaining) : '')])
-      setPrintAfterCharge(false)
-    }
   }
 
   const openPayAll = () => {
     setPayAllRows([newPaymentRow(methods[0] ? String(methods[0].id) : '')])
     setPayAllPrint(false)
+    setPayAllDiscountStep(false)
+    setPayAllDiscountForm({ discount_type: 'percent', discount_value: '' })
     setPayAllOpen(true)
   }
 
@@ -1388,8 +1504,11 @@ export function ReceptionPage() {
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => paySectionMutation.mutate(kind)}
-              disabled={paySectionMutation.isPending || !sectionItems.some(({ item }) => Number(item.paid_amount || 0) < Number(item.patient_amount || 0) - 0.01)}
+              onClick={() => {
+                const unpaid = sectionItems.filter(({ item }) => Number(item.paid_amount || 0) < Number(item.patient_amount || 0) - 0.01)
+                if (unpaid.length) openPaymentModal(unpaid, 'section', kind)
+              }}
+              disabled={!sectionItems.some(({ item }) => Number(item.paid_amount || 0) < Number(item.patient_amount || 0) - 0.01)}
               title={locale === 'ar' ? 'سداد كل العناصر غير المسددة في هذا القسم' : 'Pay all unpaid items in this section'}
             >
               <Wallet className="h-4 w-4" />
@@ -1450,6 +1569,15 @@ export function ReceptionPage() {
                     {nurseNames.length > 0 ? (
                       <span className="font-semibold text-ink">
                         {locale === 'ar' ? 'الممرضون' : 'Nurses'}: {nurseNames.join('، ')}
+                      </span>
+                    ) : null}
+                    {Number(item.insurance_amount || 0) > 0 ? (
+                      <span className="font-semibold text-sky-700">
+                        {locale === 'ar' ? 'السعر' : 'Price'}: {money(Number(item.net_price ?? item.price))}
+                        {' · '}
+                        {locale === 'ar' ? 'التأمين' : 'Insurance'}: {money(Number(item.insurance_amount || 0))}
+                        {' · '}
+                        {locale === 'ar' ? 'على المريض' : 'Patient'}: {money(Number(item.patient_amount || 0))}
                       </span>
                     ) : null}
                     {Number(item.discount_amount) > 0 ? (
@@ -1941,7 +2069,14 @@ export function ReceptionPage() {
                             {String(group.patient.name_ar || group.patient.name_en || '?').slice(0, 1)}
                           </span>
                           <span className="min-w-0 flex-1">
-                            <span className="block truncate text-xs font-extrabold text-ink">{group.patient.name_ar || group.patient.name_en}</span>
+                            <span className="flex items-center gap-1 truncate text-xs font-extrabold text-ink">
+                              <span className="truncate">{group.patient.name_ar || group.patient.name_en}</span>
+                              {group.patient.insurance_provider_id ? (
+                                <span title={locale === 'ar' ? 'مريض تأمين' : 'Insured patient'}>
+                                  <Shield className="h-3.5 w-3.5 shrink-0 text-sky-600" />
+                                </span>
+                              ) : null}
+                            </span>
                             <span className="mt-0.5 block truncate text-[10px] text-ink-muted">
                               {group.patient.mrn ?? '—'} · {group.patient.phone ?? '—'} · {locale === 'ar' ? 'عمر' : 'Age'} {group.patient.age ?? '—'}
                             </span>
@@ -2120,37 +2255,52 @@ export function ReceptionPage() {
           <Field label={locale === 'ar' ? 'العنوان' : 'Address'} required>
             <Input value={patientForm.address} onChange={(event) => setPatientForm({ ...patientForm, address: event.target.value })} required />
           </Field>
+          <Field label={locale === 'ar' ? 'شركة التأمين (اختياري)' : 'Insurance company (optional)'}>
+            <Select
+              value={patientForm.insurance_provider_id}
+              onChange={(event) => {
+                const value = event.target.value
+                setPatientForm({ ...patientForm, insurance_provider_id: value, policy_number: '', guarantor_name: '', insurance_class_id: '' })
+                setInsuranceRelationType('')
+                setInsuranceSubsidiaryId('')
+                setInsuranceClassId('')
+              }}
+            >
+              <option value="">{locale === 'ar' ? 'بدون تأمين' : 'No insurance'}</option>
+              {providers.map((provider) => <option key={provider.id} value={provider.id}>{provider.name}</option>)}
+            </Select>
+          </Field>
           {patientForm.insurance_provider_id ? (
             <>
-              <Field label={locale === 'ar' ? 'شركة التأمين' : 'Insurance company'}>
-                <Select
-                  value={patientForm.insurance_provider_id}
-                  onChange={(event) => {
-                    const value = event.target.value
-                    setPatientForm({ ...patientForm, insurance_provider_id: value, policy_number: '' })
-                    setInsuranceRelationType('')
-                    setInsuranceSubsidiaryId('')
-                  }}
-                >
-                  <option value="">{locale === 'ar' ? 'بدون تأمين' : 'No insurance'}</option>
-                  {providers.map((provider) => <option key={provider.id} value={provider.id}>{provider.name}</option>)}
-                </Select>
-              </Field>
               <Field label={locale === 'ar' ? 'رقم بطاقة التأمين' : 'Insurance card number'}>
                 <Input value={patientForm.policy_number} onChange={(event) => setPatientForm({ ...patientForm, policy_number: event.target.value })} />
               </Field>
-              <Field label={locale === 'ar' ? 'اسم الضامن' : 'Guarantor name'}>
-                <Input value={patientForm.guarantor_name} onChange={(event) => setPatientForm({ ...patientForm, guarantor_name: event.target.value })} />
-              </Field>
               {selectedInsuranceProvider?.relations?.length ? (
-                <Field label={locale === 'ar' ? 'نوع العلاقة' : 'Relation type'}>
-                  <Select value={insuranceRelationType} onChange={(event) => setInsuranceRelationType(event.target.value)}>
-                    <option value="">{locale === 'ar' ? 'بدون علاقة' : 'No relation'}</option>
-                    {selectedInsuranceProvider.relations.map((relation) => {
-                      const value = relation.label || relation.relation_type
-                      const label = relation.label || relationTypeLabels[relation.relation_type] || relation.relation_type
-                      return <option key={relation.id} value={value}>{label} ({Number(relation.patient_share_percent ?? 0)}% / {Number(relation.company_share_percent ?? 0)}%)</option>
-                    })}
+                <>
+                  <Field label={locale === 'ar' ? 'اسم الضامن' : 'Guarantor name'}>
+                    <Input value={patientForm.guarantor_name} onChange={(event) => setPatientForm({ ...patientForm, guarantor_name: event.target.value })} />
+                  </Field>
+                  <Field label={locale === 'ar' ? 'نوع العلاقة' : 'Relation type'}>
+                    <Select value={insuranceRelationType} onChange={(event) => setInsuranceRelationType(event.target.value)}>
+                      <option value="">{locale === 'ar' ? 'بدون علاقة' : 'No relation'}</option>
+                      {selectedInsuranceProvider.relations.map((relation) => {
+                        const value = relation.label || relation.relation_type
+                        const label = relation.label || relationTypeLabels[relation.relation_type] || relation.relation_type
+                        return <option key={relation.id} value={value}>{label} ({Number(relation.patient_share_percent ?? 0)}% / {Number(relation.company_share_percent ?? 0)}%)</option>
+                      })}
+                    </Select>
+                  </Field>
+                </>
+              ) : null}
+              {selectedInsuranceProvider?.classes?.length ? (
+                <Field label={locale === 'ar' ? 'الفئة / الدرجة' : 'Class / category'}>
+                  <Select value={insuranceClassId} onChange={(event) => setInsuranceClassId(event.target.value)}>
+                    <option value="">{locale === 'ar' ? 'اختر الفئة' : 'Choose class'}</option>
+                    {selectedInsuranceProvider.classes.filter((cls) => cls.is_active).map((cls) => (
+                      <option key={cls.id} value={cls.id}>
+                        {cls.name} ({locale === 'ar' ? `المريض ${cls.patient_share_percent}% · الشركة ${cls.company_share_percent}%` : `Patient ${cls.patient_share_percent}% · Company ${cls.company_share_percent}%`})
+                      </option>
+                    ))}
                   </Select>
                 </Field>
               ) : null}
@@ -2165,14 +2315,7 @@ export function ReceptionPage() {
                 </Field>
               ) : null}
             </>
-          ) : (
-            <Field label={locale === 'ar' ? 'شركة التأمين (اختياري)' : 'Insurance company (optional)'}>
-              <Select value={patientForm.insurance_provider_id} onChange={(event) => setPatientForm({ ...patientForm, insurance_provider_id: event.target.value })}>
-                <option value="">{locale === 'ar' ? 'بدون تأمين' : 'No insurance'}</option>
-                {providers.map((provider) => <option key={provider.id} value={provider.id}>{provider.name}</option>)}
-              </Select>
-            </Field>
-          )}
+          ) : null}
         </form>
       </Modal>
 
@@ -2222,9 +2365,10 @@ export function ReceptionPage() {
               value={editPatientForm.insurance_provider_id}
               onChange={(event) => {
                 const value = event.target.value
-                setEditPatientForm({ ...editPatientForm, insurance_provider_id: value, policy_number: '' })
+                setEditPatientForm({ ...editPatientForm, insurance_provider_id: value, policy_number: '', guarantor_name: '', insurance_class_id: '' })
                 setEditInsuranceRelationType('')
                 setEditInsuranceSubsidiaryId('')
+                setEditInsuranceClassId('')
               }}
             >
               <option value="">{locale === 'ar' ? 'بدون تأمين' : 'No insurance'}</option>
@@ -2236,18 +2380,32 @@ export function ReceptionPage() {
               <Field label={locale === 'ar' ? 'رقم بطاقة التأمين' : 'Insurance card number'}>
                 <Input value={editPatientForm.policy_number} onChange={(event) => setEditPatientForm({ ...editPatientForm, policy_number: event.target.value })} />
               </Field>
-              <Field label={locale === 'ar' ? 'اسم الضامن' : 'Guarantor name'}>
-                <Input value={editPatientForm.guarantor_name} onChange={(event) => setEditPatientForm({ ...editPatientForm, guarantor_name: event.target.value })} />
-              </Field>
               {editInsuranceProvider?.relations?.length ? (
-                <Field label={locale === 'ar' ? 'نوع العلاقة' : 'Relation type'}>
-                  <Select value={editInsuranceRelationType} onChange={(event) => setEditInsuranceRelationType(event.target.value)}>
-                    <option value="">{locale === 'ar' ? 'بدون علاقة' : 'No relation'}</option>
-                    {editInsuranceProvider.relations.map((relation) => {
-                      const value = relation.label || relation.relation_type
-                      const label = relation.label || relationTypeLabels[relation.relation_type] || relation.relation_type
-                      return <option key={relation.id} value={value}>{label} ({Number(relation.patient_share_percent ?? 0)}% / {Number(relation.company_share_percent ?? 0)}%)</option>
-                    })}
+                <>
+                  <Field label={locale === 'ar' ? 'اسم الضامن' : 'Guarantor name'}>
+                    <Input value={editPatientForm.guarantor_name} onChange={(event) => setEditPatientForm({ ...editPatientForm, guarantor_name: event.target.value })} />
+                  </Field>
+                  <Field label={locale === 'ar' ? 'نوع العلاقة' : 'Relation type'}>
+                    <Select value={editInsuranceRelationType} onChange={(event) => setEditInsuranceRelationType(event.target.value)}>
+                      <option value="">{locale === 'ar' ? 'بدون علاقة' : 'No relation'}</option>
+                      {editInsuranceProvider.relations.map((relation) => {
+                        const value = relation.label || relation.relation_type
+                        const label = relation.label || relationTypeLabels[relation.relation_type] || relation.relation_type
+                        return <option key={relation.id} value={value}>{label} ({Number(relation.patient_share_percent ?? 0)}% / {Number(relation.company_share_percent ?? 0)}%)</option>
+                      })}
+                    </Select>
+                  </Field>
+                </>
+              ) : null}
+              {editInsuranceProvider?.classes?.length ? (
+                <Field label={locale === 'ar' ? 'الفئة / الدرجة' : 'Class / category'}>
+                  <Select value={editInsuranceClassId} onChange={(event) => setEditInsuranceClassId(event.target.value)}>
+                    <option value="">{locale === 'ar' ? 'اختر الفئة' : 'Choose class'}</option>
+                    {editInsuranceProvider.classes.filter((cls) => cls.is_active).map((cls) => (
+                      <option key={cls.id} value={cls.id}>
+                        {cls.name} ({locale === 'ar' ? `المريض ${cls.patient_share_percent}% · الشركة ${cls.company_share_percent}%` : `Patient ${cls.patient_share_percent}% · Company ${cls.company_share_percent}%`})
+                      </option>
+                    ))}
                   </Select>
                 </Field>
               ) : null}
@@ -2789,37 +2947,19 @@ export function ReceptionPage() {
       </Modal>
 
       <Modal
-        open={Boolean(actionTarget)}
+        open={Boolean(actionTarget && (actionTarget.mode === 'doctor' || actionTarget.mode === 'nurse'))}
         onClose={() => setActionTarget(null)}
         title={
-          actionTarget?.mode === 'payment'
-            ? (locale === 'ar' ? 'سداد الإيصال' : 'Collect payment')
-            : actionTarget?.mode === 'doctor'
-              ? (locale === 'ar' ? 'اختيار الطبيب' : 'Choose doctor')
-              : actionTarget?.mode === 'nurse'
-                ? (locale === 'ar' ? 'اختيار الممرضين' : 'Choose nurses')
-                : (locale === 'ar' ? 'تطبيق الخصم' : 'Apply discount')
+          actionTarget?.mode === 'doctor'
+            ? (locale === 'ar' ? 'اختيار الطبيب' : 'Choose doctor')
+            : (locale === 'ar' ? 'اختيار الممرضين' : 'Choose nurses')
         }
         footer={
           <>
             <Button variant="outline" onClick={() => setActionTarget(null)}>{locale === 'ar' ? 'إلغاء' : 'Cancel'}</Button>
-            <Button
-              onClick={() => actionTarget?.mode === 'payment'
-                ? collectPaymentMutation.mutate()
-                : updateItemMutation.mutate()}
-              loading={actionTarget?.mode === 'payment'
-                ? collectPaymentMutation.isPending
-                : updateItemMutation.isPending}
-              disabled={actionTarget?.mode === 'payment' && (
-                paymentTarget <= 0
-                || resolvedPaymentRows.some((row) => ! row.payment_method_id)
-                || Math.abs(paidTotal - paymentTarget) > 0.01
-              )}
-            >
+            <Button onClick={() => updateItemMutation.mutate()} loading={updateItemMutation.isPending}>
               <Check className="h-4 w-4" />
-              {actionTarget?.mode === 'payment'
-                ? (locale === 'ar' ? 'تأكيد السداد' : 'Confirm payment')
-                : (locale === 'ar' ? 'حفظ' : 'Save')}
+              {locale === 'ar' ? 'حفظ' : 'Save'}
             </Button>
           </>
         }
@@ -2829,13 +2969,103 @@ export function ReceptionPage() {
             <p className="rounded-xl bg-surface-muted/50 px-3 py-2 text-xs font-bold text-ink">
               {itemLabel(actionTarget.item, locale, actionTarget.item.type === 'lab')} · {actionTarget.visit.receipt_number}
             </p>
-            {actionTarget.item.quantity > 1 ? (
-              <p className="rounded-xl bg-surface-muted/50 px-3 py-2 text-xs font-bold text-ink">
-                {locale === 'ar' ? 'الكمية × السعر الوحدوي' : 'Quantity × unit price'}: {actionTarget.item.quantity} × {money(Number(actionTarget.item.price || 0) / Math.max(1, actionTarget.item.quantity))}
-              </p>
+            {actionTarget.mode === 'doctor' ? (
+              <Field label={locale === 'ar' ? 'الطبيب' : 'Doctor'}>
+                <Select value={actionForm.doctor_id} onChange={(event) => setActionForm({ ...actionForm, doctor_id: event.target.value })}>
+                  <option value="">{locale === 'ar' ? 'بدون طبيب' : 'No doctor'}</option>
+                  {doctors.map((member) => <option key={member.id} value={member.id}>{member.name}</option>)}
+                </Select>
+              </Field>
             ) : null}
+            {actionTarget.mode === 'nurse' ? (
+              <div>
+                <p className="mb-2 text-xs font-bold text-ink">{locale === 'ar' ? 'الممرضون (متعدد)' : 'Nurses (multiple)'}</p>
+                <div className="flex max-h-44 flex-wrap gap-2 overflow-auto rounded-lg border border-line bg-surface p-3">
+                  {nurses.length === 0 ? (
+                    <span className="text-xs text-ink-muted">{locale === 'ar' ? 'لا يوجد ممرضون.' : 'No nurses available.'}</span>
+                  ) : nurses.map((member) => (
+                    <label key={member.id} className="flex items-center gap-2 rounded-lg border border-line px-2 py-1.5 text-xs font-semibold text-ink">
+                      <input
+                        type="checkbox"
+                        checked={actionForm.nurse_ids.includes(member.id)}
+                        onChange={() => setActionForm({ ...actionForm, nurse_ids: toggleId(actionForm.nurse_ids, member.id) })}
+                      />
+                      {member.name}
+                    </label>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </Modal>
 
-            {actionTarget.mode === 'payment' ? (
+      <Modal
+        open={Boolean(payModal)}
+        onClose={() => { setPayModal(null); setPayDiscountStep(false) }}
+        title={
+          payDiscountStep
+            ? (locale === 'ar' ? 'تطبيق الخصم' : 'Apply discount')
+            : (locale === 'ar' ? 'سداد الإيصال' : 'Collect payment')
+        }
+        footer={
+          payDiscountStep ? (
+            <>
+              <Button variant="outline" onClick={() => setPayDiscountStep(false)}>{locale === 'ar' ? 'رجوع' : 'Back'}</Button>
+              <Button onClick={() => applyPayDiscountMutation.mutate()} loading={applyPayDiscountMutation.isPending}>
+                <Check className="h-4 w-4" />
+                {locale === 'ar' ? 'تطبيق الخصم' : 'Apply discount'}
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button variant="outline" onClick={() => { setPayModal(null); setPayDiscountStep(false) }}>{locale === 'ar' ? 'إلغاء' : 'Cancel'}</Button>
+              <Button
+                onClick={() => collectPaymentMutation.mutate()}
+                loading={collectPaymentMutation.isPending}
+                disabled={
+                  paymentTarget <= 0
+                  || resolvedPaymentRows.some((row) => ! row.payment_method_id)
+                  || Math.abs(paidTotal - paymentTarget) > 0.01
+                }
+              >
+                <Check className="h-4 w-4" />
+                {locale === 'ar' ? 'تأكيد السداد' : 'Confirm payment'}
+              </Button>
+            </>
+          )
+        }
+      >
+        {payModal ? (
+          <div className="space-y-3">
+            <div className="rounded-xl bg-surface-muted/50 px-3 py-2 text-xs font-bold text-ink">
+              {payModal.scope === 'section'
+                ? `${sectionMeta[payModal.kind ?? 'service'][locale === 'ar' ? 'labelAr' : 'labelEn']} · ${payModal.entries.length} ${locale === 'ar' ? 'عنصر' : 'items'}`
+                : `${itemLabel(payModal.entries[0]?.item ?? { name_ar: '' }, locale, payModal.entries[0]?.item.type === 'lab')} · ${payModal.entries[0]?.visit.receipt_number ?? ''}`}
+            </div>
+
+            {payDiscountStep ? (
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field label={locale === 'ar' ? 'نوع الخصم' : 'Discount type'}>
+                  <Select
+                    value={payDiscountForm.discount_type}
+                    onChange={(event) => setPayDiscountForm({ ...payDiscountForm, discount_type: event.target.value as DiscountInput['type'] })}
+                  >
+                    <option value="percent">{locale === 'ar' ? 'نسبة %' : 'Percent %'}</option>
+                    <option value="amount">{locale === 'ar' ? 'مبلغ' : 'Amount'}</option>
+                  </Select>
+                </Field>
+                <Field label={locale === 'ar' ? 'قيمة الخصم' : 'Discount value'}>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={payDiscountForm.discount_type === 'percent' ? 100 : undefined}
+                    value={payDiscountForm.discount_value}
+                    onChange={(event) => setPayDiscountForm({ ...payDiscountForm, discount_value: event.target.value })}
+                  />
+                </Field>
+              </div>
+            ) : (
               <div className="rounded-xl border border-line p-3">
                 <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                   <p className="text-xs font-extrabold text-ink">
@@ -2845,15 +3075,21 @@ export function ReceptionPage() {
                   </p>
                   <div className="flex items-center gap-2">
                     {canDiscount ? (
-                      <Button
+                      <button
                         type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={() => setActionTarget((current) => (current ? { ...current, mode: 'discount' } : current))}
+                        className="rounded-lg p-2 text-scarlet-700 hover:bg-scarlet-50"
+                        title={locale === 'ar' ? 'خصم' : 'Discount'}
+                        onClick={() => {
+                          const target = payModal.entries[0]?.item
+                          setPayDiscountForm({
+                            discount_type: target?.discount_type ?? 'percent',
+                            discount_value: target?.discount_value ? String(target.discount_value) : '',
+                          })
+                          setPayDiscountStep(true)
+                        }}
                       >
-                        <Percent className="h-3.5 w-3.5" />
-                        {locale === 'ar' ? 'خصم' : 'Discount'}
-                      </Button>
+                        <Percent className="h-4 w-4" />
+                      </button>
                     ) : null}
                     {paymentRows.length === 1 ? (
                       <Button type="button" size="sm" variant="outline" onClick={splitPaymentTarget} disabled={paymentTarget <= 0}>
@@ -2867,6 +3103,40 @@ export function ReceptionPage() {
                     )}
                   </div>
                 </div>
+
+                {payModal.scope === 'item' && payModal.entries[0] && payModal.entries[0].item.type !== 'lab' ? (
+                  <div className="mb-3 flex items-center gap-2 rounded-lg bg-surface-muted/40 px-2 py-2">
+                    <span className="text-xs font-bold text-ink">{locale === 'ar' ? 'الكمية' : 'Quantity'}</span>
+                    <Input
+                      type="number"
+                      min={1}
+                      value={payQuantityDraft}
+                      onChange={(event) => setPayQuantityDraft(event.target.value)}
+                      onBlur={() => {
+                        const entry = payModal.entries[0]
+                        const qty = Math.max(1, Number(payQuantityDraft || 1))
+                        setPayQuantityDraft(String(qty))
+                        if (qty === Number(entry.item.quantity || 1)) return
+                        void api.patch<ApiEnvelope<ReceptionVisit>>(`/reception/items/${entry.item.id}`, { quantity: qty })
+                          .then(({ data }) => {
+                            const updatedItem = data.data?.items?.find((i) => i.id === entry.item.id) ?? entry.item
+                            const visit = data.data ?? entry.visit
+                            setPayModal((current) => current ? { ...current, entries: [{ item: updatedItem, visit }] } : current)
+                            setPayQuantityDraft(String(updatedItem.quantity ?? qty))
+                            const total = Math.max(0, Number(updatedItem.patient_amount || 0) - Number(updatedItem.paid_amount || 0))
+                            setPaymentRows([newPaymentRow(methods[0] ? String(methods[0].id) : '', total > 0 ? total.toFixed(2) : '')])
+                            invalidateReception()
+                          })
+                          .catch((err) => toast.error(parseApiError(err).message))
+                      }}
+                      className="h-8 w-20 text-xs"
+                    />
+                    <span className="text-[11px] text-ink-muted">
+                      × {money(Number(payModal.entries[0].item.price || 0) / Math.max(1, Number(payModal.entries[0].item.quantity || 1)))}
+                    </span>
+                  </div>
+                ) : null}
+
                 <div className="space-y-2">
                   {paymentRows.map((row) => (
                     <div key={row.key} className="flex items-center gap-2">
@@ -2928,59 +3198,7 @@ export function ReceptionPage() {
                   {locale === 'ar' ? 'طباعة الإيصال بعد السداد' : 'Print receipt after payment'}
                 </label>
               </div>
-            ) : null}
-
-            {actionTarget.mode === 'doctor' ? (
-              <Field label={locale === 'ar' ? 'الطبيب' : 'Doctor'}>
-                <Select value={actionForm.doctor_id} onChange={(event) => setActionForm({ ...actionForm, doctor_id: event.target.value })}>
-                  <option value="">{locale === 'ar' ? 'بدون طبيب' : 'No doctor'}</option>
-                  {doctors.map((member) => <option key={member.id} value={member.id}>{member.name}</option>)}
-                </Select>
-              </Field>
-            ) : null}
-
-            {actionTarget.mode === 'nurse' ? (
-              <div>
-                <p className="mb-2 text-xs font-bold text-ink">{locale === 'ar' ? 'الممرضون (متعدد)' : 'Nurses (multiple)'}</p>
-                <div className="flex max-h-44 flex-wrap gap-2 overflow-auto rounded-lg border border-line bg-surface p-3">
-                  {nurses.length === 0 ? (
-                    <span className="text-xs text-ink-muted">{locale === 'ar' ? 'لا يوجد ممرضون.' : 'No nurses available.'}</span>
-                  ) : nurses.map((member) => (
-                    <label key={member.id} className="flex items-center gap-2 rounded-lg border border-line px-2 py-1.5 text-xs font-semibold text-ink">
-                      <input
-                        type="checkbox"
-                        checked={actionForm.nurse_ids.includes(member.id)}
-                        onChange={() => setActionForm({ ...actionForm, nurse_ids: toggleId(actionForm.nurse_ids, member.id) })}
-                      />
-                      {member.name}
-                    </label>
-                  ))}
-                </div>
-              </div>
-            ) : null}
-
-            {actionTarget.mode === 'discount' ? (
-              <div className="grid gap-3 sm:grid-cols-2">
-                <Field label={locale === 'ar' ? 'نوع الخصم' : 'Discount type'}>
-                  <Select
-                    value={actionForm.discount_type}
-                    onChange={(event) => setActionForm({ ...actionForm, discount_type: event.target.value as DiscountInput['type'] })}
-                  >
-                    <option value="percent">{locale === 'ar' ? 'نسبة %' : 'Percent %'}</option>
-                    <option value="amount">{locale === 'ar' ? 'مبلغ' : 'Amount'}</option>
-                  </Select>
-                </Field>
-                <Field label={locale === 'ar' ? 'قيمة الخصم' : 'Discount value'}>
-                  <Input
-                    type="number"
-                    min={0}
-                    max={actionForm.discount_type === 'percent' ? 100 : undefined}
-                    value={actionForm.discount_value}
-                    onChange={(event) => setActionForm({ ...actionForm, discount_value: event.target.value })}
-                  />
-                </Field>
-              </div>
-            ) : null}
+            )}
           </div>
         ) : null}
       </Modal>
@@ -3029,22 +3247,32 @@ export function ReceptionPage() {
 
       <Modal
         open={payAllOpen}
-        onClose={() => setPayAllOpen(false)}
-        title={locale === 'ar' ? 'دفع كل المستحقات' : 'Pay all outstanding'}
+        onClose={() => { setPayAllOpen(false); setPayAllDiscountStep(false) }}
+        title={payAllDiscountStep ? (locale === 'ar' ? 'تطبيق الخصم' : 'Apply discount') : (locale === 'ar' ? 'دفع كل المستحقات' : 'Pay all outstanding')}
         footer={
-          <>
-            <Button variant="outline" onClick={() => setPayAllOpen(false)}>{locale === 'ar' ? 'إلغاء' : 'Cancel'}</Button>
-            <Button
-              onClick={() => payAllMutation.mutate()}
-              loading={payAllMutation.isPending}
-              disabled={payAllTarget <= 0
-                || resolvedPayAllRows.some((row) => ! row.payment_method_id)
-                || Math.abs(payAllEntered - payAllTarget) > 0.01}
-            >
-              <Wallet className="h-4 w-4" />
-              {locale === 'ar' ? 'دفع الكل' : 'Pay all'}
-            </Button>
-          </>
+          payAllDiscountStep ? (
+            <>
+              <Button variant="outline" onClick={() => setPayAllDiscountStep(false)}>{locale === 'ar' ? 'رجوع' : 'Back'}</Button>
+              <Button onClick={() => applyPayAllDiscountMutation.mutate()} loading={applyPayAllDiscountMutation.isPending}>
+                <Check className="h-4 w-4" />
+                {locale === 'ar' ? 'تطبيق الخصم' : 'Apply discount'}
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button variant="outline" onClick={() => { setPayAllOpen(false); setPayAllDiscountStep(false) }}>{locale === 'ar' ? 'إلغاء' : 'Cancel'}</Button>
+              <Button
+                onClick={() => payAllMutation.mutate()}
+                loading={payAllMutation.isPending}
+                disabled={payAllTarget <= 0
+                  || resolvedPayAllRows.some((row) => ! row.payment_method_id)
+                  || Math.abs(payAllEntered - payAllTarget) > 0.01}
+              >
+                <Wallet className="h-4 w-4" />
+                {locale === 'ar' ? 'دفع الكل' : 'Pay all'}
+              </Button>
+            </>
+          )
         }
       >
         <div className="space-y-3">
@@ -3053,90 +3281,123 @@ export function ReceptionPage() {
             {' · '}
             {locale === 'ar' ? 'المطلوب' : 'Due'}: <b className="text-scarlet-800">{money(payAllTarget)}</b>
           </p>
-          <div className="rounded-xl border border-line p-3">
-            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-              <p className="text-xs font-extrabold text-ink">
-                {payAllRows.length > 1
-                  ? (locale === 'ar' ? 'تقسيم الدفع' : 'Payment split')
-                  : (locale === 'ar' ? 'تحديد طريقة الدفع' : 'Choose payment method')}
-              </p>
-              {payAllRows.length === 1 ? (
-                <Button type="button" size="sm" variant="outline" onClick={splitPayAll} disabled={payAllTarget <= 0}>
-                  <Plus className="h-3.5 w-3.5" />
-                  {locale === 'ar' ? 'تقسيم الدفع' : 'Split payment'}
-                </Button>
-              ) : (
-                <Button type="button" size="sm" variant="ghost" onClick={fillPayAll} disabled={payAllTarget <= 0}>
-                  {locale === 'ar' ? 'المبلغ كاملاً' : 'Fill full amount'}
-                </Button>
-              )}
+
+          {payAllDiscountStep ? (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label={locale === 'ar' ? 'نوع الخصم' : 'Discount type'}>
+                <Select value={payAllDiscountForm.discount_type} onChange={(event) => setPayAllDiscountForm({ ...payAllDiscountForm, discount_type: event.target.value as DiscountInput['type'] })}>
+                  <option value="percent">{locale === 'ar' ? 'نسبة %' : 'Percent %'}</option>
+                  <option value="amount">{locale === 'ar' ? 'مبلغ' : 'Amount'}</option>
+                </Select>
+              </Field>
+              <Field label={locale === 'ar' ? 'قيمة الخصم' : 'Discount value'}>
+                <Input
+                  type="number"
+                  min={0}
+                  max={payAllDiscountForm.discount_type === 'percent' ? 100 : undefined}
+                  value={payAllDiscountForm.discount_value}
+                  onChange={(event) => setPayAllDiscountForm({ ...payAllDiscountForm, discount_value: event.target.value })}
+                />
+              </Field>
             </div>
-            <div className="space-y-2">
-              {payAllRows.map((row) => (
-                <div key={row.key} className="flex items-center gap-2">
-                  <Select
-                    value={row.payment_method_id}
-                    onChange={(event) => setPayAllRows((rows) => rows.map((item) => item.key === row.key ? { ...item, payment_method_id: event.target.value } : item))}
-                    className="h-9 flex-1 text-xs"
-                  >
-                    <option value="">{locale === 'ar' ? 'طريقة الدفع' : 'Payment method'}</option>
-                    {methods.map((method) => <option key={method.id} value={method.id}>{itemName(method, locale)}</option>)}
-                  </Select>
-                  {payAllRows.length > 1 ? (
-                    <Input
-                      type="number"
-                      min={0}
-                      value={row.amount}
-                      onChange={(event) => setPayAllRows((rows) => rows.map((item) => item.key === row.key ? { ...item, amount: event.target.value } : item))}
-                      placeholder="0"
-                      className="h-9 w-28 text-xs"
-                    />
-                  ) : (
-                    <span className="grid h-9 w-28 place-items-center rounded-lg bg-surface-muted px-2 text-xs font-extrabold tabular-nums text-ink">
-                      {money(payAllTarget)}
-                    </span>
-                  )}
-                  {payAllRows.length > 1 ? (
+          ) : (
+            <div className="rounded-xl border border-line p-3">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-extrabold text-ink">
+                  {payAllRows.length > 1
+                    ? (locale === 'ar' ? 'تقسيم الدفع' : 'Payment split')
+                    : (locale === 'ar' ? 'تحديد طريقة الدفع' : 'Choose payment method')}
+                </p>
+                <div className="flex items-center gap-2">
+                  {canDiscount ? (
                     <button
                       type="button"
-                      onClick={() => setPayAllRows((rows) => rows.filter((item) => item.key !== row.key))}
-                      className="rounded-lg p-1.5 text-danger-600 hover:bg-danger-50"
-                      title={locale === 'ar' ? 'إزالة' : 'Remove'}
+                      className="rounded-lg p-2 text-scarlet-700 hover:bg-scarlet-50"
+                      title={locale === 'ar' ? 'خصم' : 'Discount'}
+                      onClick={() => setPayAllDiscountStep(true)}
                     >
-                      <X className="h-4 w-4" />
+                      <Percent className="h-4 w-4" />
                     </button>
                   ) : null}
+                  {payAllRows.length === 1 ? (
+                    <Button type="button" size="sm" variant="outline" onClick={splitPayAll} disabled={payAllTarget <= 0}>
+                      <Plus className="h-3.5 w-3.5" />
+                      {locale === 'ar' ? 'تقسيم الدفع' : 'Split payment'}
+                    </Button>
+                  ) : (
+                    <Button type="button" size="sm" variant="ghost" onClick={fillPayAll} disabled={payAllTarget <= 0}>
+                      {locale === 'ar' ? 'المبلغ كاملاً' : 'Fill full amount'}
+                    </Button>
+                  )}
                 </div>
-              ))}
-            </div>
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-              {payAllRows.length > 1 ? (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setPayAllRows((rows) => [...rows, newPaymentRow(methods[0] ? String(methods[0].id) : '')])}
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  {locale === 'ar' ? 'طريقة دفع أخرى' : 'Another method'}
-                </Button>
-              ) : (
+              </div>
+              <div className="space-y-2">
+                {payAllRows.map((row) => (
+                  <div key={row.key} className="flex items-center gap-2">
+                    <Select
+                      value={row.payment_method_id}
+                      onChange={(event) => setPayAllRows((rows) => rows.map((item) => item.key === row.key ? { ...item, payment_method_id: event.target.value } : item))}
+                      className="h-9 flex-1 text-xs"
+                    >
+                      <option value="">{locale === 'ar' ? 'طريقة الدفع' : 'Payment method'}</option>
+                      {methods.map((method) => <option key={method.id} value={method.id}>{itemName(method, locale)}</option>)}
+                    </Select>
+                    {payAllRows.length > 1 ? (
+                      <Input
+                        type="number"
+                        min={0}
+                        value={row.amount}
+                        onChange={(event) => setPayAllRows((rows) => rows.map((item) => item.key === row.key ? { ...item, amount: event.target.value } : item))}
+                        placeholder="0"
+                        className="h-9 w-28 text-xs"
+                      />
+                    ) : (
+                      <span className="grid h-9 w-28 place-items-center rounded-lg bg-surface-muted px-2 text-xs font-extrabold tabular-nums text-ink">
+                        {money(payAllTarget)}
+                      </span>
+                    )}
+                    {payAllRows.length > 1 ? (
+                      <button
+                        type="button"
+                        onClick={() => setPayAllRows((rows) => rows.filter((item) => item.key !== row.key))}
+                        className="rounded-lg p-1.5 text-danger-600 hover:bg-danger-50"
+                        title={locale === 'ar' ? 'إزالة' : 'Remove'}
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                {payAllRows.length > 1 ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setPayAllRows((rows) => [...rows, newPaymentRow(methods[0] ? String(methods[0].id) : '')])}
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    {locale === 'ar' ? 'طريقة دفع أخرى' : 'Another method'}
+                  </Button>
+                ) : (
+                  <span className="text-[11px] text-ink-muted">
+                    {locale === 'ar' ? 'سيتم تحصيل المبلغ كاملاً بالطريقة المختارة.' : 'The full amount will be collected with the selected method.'}
+                  </span>
+                )}
                 <span className="text-[11px] text-ink-muted">
-                  {locale === 'ar' ? 'سيتم تحصيل المبلغ كاملاً بالطريقة المختارة.' : 'The full amount will be collected with the selected method.'}
+                  {locale === 'ar' ? 'المجموع' : 'Entered'}:{' '}
+                  <b className={Math.abs(payAllEntered - payAllTarget) > 0.01 ? 'text-danger-600' : 'text-success-700'}>
+                    {money(payAllEntered)}
+                  </b>
                 </span>
-              )}
-              <span className="text-[11px] text-ink-muted">
-                {locale === 'ar' ? 'المجموع' : 'Entered'}:{' '}
-                <b className={Math.abs(payAllEntered - payAllTarget) > 0.01 ? 'text-danger-600' : 'text-success-700'}>
-                  {money(payAllEntered)}
-                </b>
-              </span>
+              </div>
+              <label className="mt-3 flex items-center gap-2 rounded-lg border border-line bg-surface p-2.5 text-xs font-semibold text-ink">
+                <input type="checkbox" checked={payAllPrint} onChange={(event) => setPayAllPrint(event.target.checked)} />
+                {locale === 'ar' ? 'طباعة الإيصالات بعد السداد' : 'Print receipts after payment'}
+              </label>
             </div>
-            <label className="mt-3 flex items-center gap-2 rounded-lg border border-line bg-surface p-2.5 text-xs font-semibold text-ink">
-              <input type="checkbox" checked={payAllPrint} onChange={(event) => setPayAllPrint(event.target.checked)} />
-              {locale === 'ar' ? 'طباعة الإيصالات بعد السداد' : 'Print receipts after payment'}
-            </label>
-          </div>
+          )}
         </div>
       </Modal>
 
