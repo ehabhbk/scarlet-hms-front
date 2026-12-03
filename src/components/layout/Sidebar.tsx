@@ -136,7 +136,6 @@ function useNavSections(): NavSection[] {
       label: 'nav.administration',
       items: [
         ...(canViewUsers ? [{ to: '/staff', label: 'nav.staff', icon: ShieldCheck, end: true }] : []),
-        ...(canManageRoles ? [{ to: '/roles', label: 'nav.roles', icon: ShieldCheck, end: true }] : []),
         {
           to: '/reports',
           label: 'nav.reports',
@@ -177,11 +176,14 @@ function useNavSections(): NavSection[] {
           label: 'nav.settings',
           icon: Settings,
           permission: 'settings.manage',
-          children: settingsSections.map((section) => ({
-            to: section.to,
-            label: section.labelKey,
-            icon: section.icon,
-          })),
+          children: [
+            ...settingsSections.map((section) => ({
+              to: section.to,
+              label: section.labelKey,
+              icon: section.icon,
+            })),
+            ...(canManageRoles ? [{ to: '/roles', label: 'nav.roles', icon: ShieldCheck, end: true }] : []),
+          ],
         }] : []),
       ],
     },

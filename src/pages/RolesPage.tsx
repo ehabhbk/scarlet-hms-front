@@ -78,7 +78,34 @@ export function RolesPage() {
       list.push(permission)
       groups.set(permission.module, list)
     })
-    return Array.from(groups.entries()).sort(([a], [b]) => a.localeCompare(b))
+    const moduleOrder = [
+      'dashboard',
+      'patients',
+      'appointments',
+      'queues',
+      'reception',
+      'encounters',
+      'vitals',
+      'diagnoses',
+      'clinical_notes',
+      'prescriptions',
+      'laboratory',
+      'radiology',
+      'billing',
+      'payments',
+      'insurance',
+      'users',
+      'roles',
+      'reports',
+      'finance',
+      'settings',
+      'audit',
+    ]
+    const rank = (module: string) => {
+      const index = moduleOrder.indexOf(module)
+      return index === -1 ? moduleOrder.length : index
+    }
+    return Array.from(groups.entries()).sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b))
   }, [permissions])
 
   const filtered = useMemo(() => {

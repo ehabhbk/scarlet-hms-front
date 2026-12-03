@@ -112,6 +112,16 @@ type PublicQueueBoard = {
 }
 
 type ItemTarget = { item: ReceptionVisitItem; visit: ReceptionVisit }
+
+type ReceptionReportOption = {
+  id: string
+  kind: 'user' | 'staff'
+  name: string
+  amount: number
+  count: number
+  role?: 'doctor' | 'nurse'
+  by_payment_method?: Array<{ id: number | null; code: string; name_ar: string; name_en?: string | null; amount: number; count: number }>
+}
 type ActionMode = 'doctor' | 'nurse' | 'discount' | 'payment'
 type ActionTarget = ItemTarget & { mode: ActionMode }
 
@@ -286,6 +296,20 @@ export function ReceptionPage() {
   const [cashModalOpen, setCashModalOpen] = useState(false)
   const [reportModalOpen, setReportModalOpen] = useState(false)
   const [clinicReportOpen, setClinicReportOpen] = useState(false)
+  const [entitlementModalOpen, setEntitlementModalOpen] = useState(false)
+  const [entitlementSendOpen, setEntitlementSendOpen] = useState(false)
+  const [entitlementTarget, setEntitlementTarget] = useState<{
+    id: number
+    name: string
+    role: 'doctor' | 'nurse'
+    amount: number
+    count: number
+    patients?: number
+    department_id?: number | null
+    department_name_ar?: string | null
+    department_name_en?: string | null
+  } | null>(null)
+  const [entitlementMethods, setEntitlementMethods] = useState<Array<{ key: string; code: string; amount: string }>>([{ key: 'ent-1', code: 'cash', amount: '' }])
 
   const settingValue = (key: string): unknown => {
     const setting = meta?.settings.find((item) => item.key === key)
@@ -320,15 +344,66 @@ export function ReceptionPage() {
   const shiftOpen = shift?.shift?.status === 'open'
 
   const shiftTotals = shift?.totals
-  const userShiftEntry = shiftTotals?.by_user.find((entry) => entry.id === currentUser?.id)
-  const userCollected = moneyNumber(Number(userShiftEntry?.amount ?? 0))
-  const userReceipts = Number(userShiftEntry?.count ?? 0)
-  const methodRevenue = userShiftEntry?.by_payment_method ?? []
   const staffByRole = shiftTotals?.by_staff ?? []
-  const doctorReceivables = staffByRole.filter((entry) => entry.role === 'doctor')
-  const nurseReceivables = staffByRole.filter((entry) => entry.role === 'nurse')
-  const receivablesTotal = moneyNumber(staffByRole.reduce((sum, entry) => sum + Number(entry.amount || 0), 0))
   const netIncome = moneyNumber(Number(shiftTotals?.net ?? 0))
+
+  const [reportUserId, setReportUserId] = useState('')
+
+  const reportUserOptions = useMemo(() => {
+    const items: ReceptionReportOption[] = []
+    for (const entry of shiftTotals?.by_user ?? []) {
+      if (!entry.id) continue
+      items.push({
+        id: `user-${entry.id}`,
+        kind: 'user',
+        name: entry.name,
+        amount: Number(entry.amount ?? 0),
+        count: Number(entry.count ?? 0),
+        by_payment_method: entry.by_payment_method ?? [],
+      })
+    }
+    for (const entry of staffByRole) {
+      if (!entry.id) continue
+      items.push({
+        id: `staff-${entry.id}`,
+        kind: 'staff',
+        name: entry.name,
+        amount: Number(entry.amount || 0),
+        count: Number(entry.count || 0),
+        role: entry.role,
+      })
+    }
+    return items
+  }, [shiftTotals, staffByRole])
+
+  const effectiveReportEntry = useMemo<ReceptionReportOption | null>(() => {
+    const found = reportUserOptions.find((item) => item.id === reportUserId) ?? null
+    if (found) {
+      return found
+    }
+
+    const fallback = shiftTotals?.by_user.find((entry) => entry.id === currentUser?.id) ?? null
+    if (fallback) {
+      return {
+        id: `user-${fallback.id}`,
+        kind: 'user',
+        name: fallback.name,
+        amount: Number(fallback.amount ?? 0),
+        count: Number(fallback.count ?? 0),
+        by_payment_method: fallback.by_payment_method ?? [],
+      }
+    }
+
+    return null
+  }, [reportUserOptions, reportUserId, shiftTotals, currentUser?.id])
+
+  const userCollected = moneyNumber(Number(effectiveReportEntry?.amount ?? 0))
+  const userReceipts = Number(effectiveReportEntry?.count ?? 0)
+  const methodRevenue = effectiveReportEntry?.by_payment_method ?? []
+  const selectedStaffId = effectiveReportEntry?.kind === 'staff' ? Number(effectiveReportEntry.id.replace('staff-', '')) : null
+  const doctorReceivables = staffByRole.filter((entry) => entry.role === 'doctor' && (!selectedStaffId || entry.id === selectedStaffId))
+  const nurseReceivables = staffByRole.filter((entry) => entry.role === 'nurse' && (!selectedStaffId || entry.id === selectedStaffId))
+  const receivablesTotal = moneyNumber(doctorReceivables.concat(nurseReceivables).reduce((sum, entry) => sum + Number(entry.amount || 0), 0))
 
   const departmentsQuery = useQuery({
     queryKey: ['reception', 'departments', shiftDate],
@@ -1209,6 +1284,23 @@ export function ReceptionPage() {
     onError: (error) => toast.error(parseApiError(error).message),
   })
 
+  const sendEntitlementMutation = useMutation({
+    mutationFn: async (payload: { staff_id: number; methods: Array<{ method: string; amount: number }> }) => {
+      const { data } = await api.post<ApiEnvelope<{ sent: Array<Record<string, unknown>>; staff_id: number; amount: number; due: number }>>(
+        `/reception/shifts/${activeShiftId}/entitlements/send`,
+        payload,
+      )
+      return data.data
+    },
+    onSuccess: () => {
+      invalidateReception()
+      toast.success(locale === 'ar' ? 'تم إرسال الاستحقاق بنجاح' : 'Entitlement sent successfully')
+      setEntitlementSendOpen(false)
+      setEntitlementModalOpen(false)
+    },
+    onError: (error) => toast.error(parseApiError(error).message || (locale === 'ar' ? 'تعذر إرسال الاستحقاق' : 'Failed to send entitlement')),
+  })
+
   const updatePatientMutation = useMutation({
     mutationFn: async () => {
       if (! editingPatientId) throw new Error('No patient selected')
@@ -1670,6 +1762,14 @@ export function ReceptionPage() {
       icon: FileBarChart,
       iconClass: 'bg-scarlet-50 text-scarlet-700',
       onClick: () => setReportModalOpen(true),
+    },
+    {
+      key: 'entitlements',
+      label: locale === 'ar' ? 'الاستحقاقات' : 'Entitlements',
+      hint: money(receivablesTotal),
+      icon: Stethoscope,
+      iconClass: 'bg-scarlet-50 text-scarlet-700',
+      onClick: () => setEntitlementModalOpen(true),
     },
   ]
 
@@ -3589,6 +3689,243 @@ export function ReceptionPage() {
       </Modal>
 
       <Modal
+        open={entitlementModalOpen}
+        onClose={() => setEntitlementModalOpen(false)}
+        title={locale === 'ar' ? 'استحقاقات الأطباء والممرضين' : 'Doctor and nurse entitlements'}
+        description={`${shiftNumber} · ${shift?.shift?.shift_date ?? '—'}`}
+        size="2xl"
+        footer={
+          <Button variant="outline" onClick={() => setEntitlementModalOpen(false)}>
+            <X className="h-4 w-4" />
+            {locale === 'ar' ? 'إغلاق' : 'Close'}
+          </Button>
+        }
+      >
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="rounded-2xl border border-line bg-surface p-3.5">
+              <div className="flex items-center gap-2">
+                <span className="grid h-8 w-8 place-items-center rounded-xl bg-scarlet-50 text-scarlet-700"><Stethoscope className="h-4 w-4" /></span>
+                <p className="text-sm font-extrabold text-ink">{locale === 'ar' ? 'الأطباء' : 'Doctors'}</p>
+              </div>
+              <p className="mt-2 text-lg font-extrabold tabular-nums text-ink">{money(doctorReceivables.reduce((sum, entry) => sum + Number(entry.amount || 0), 0))}</p>
+            </div>
+            <div className="rounded-2xl border border-line bg-surface p-3.5">
+              <div className="flex items-center gap-2">
+                <span className="grid h-8 w-8 place-items-center rounded-xl bg-success-50 text-success-700"><Users className="h-4 w-4" /></span>
+                <p className="text-sm font-extrabold text-ink">{locale === 'ar' ? 'الممرضون' : 'Nurses'}</p>
+              </div>
+              <p className="mt-2 text-lg font-extrabold tabular-nums text-ink">{money(nurseReceivables.reduce((sum, entry) => sum + Number(entry.amount || 0), 0))}</p>
+            </div>
+            <div className="rounded-2xl border border-line bg-surface p-3.5">
+              <div className="flex items-center gap-2">
+                <span className="grid h-8 w-8 place-items-center rounded-xl bg-warning-50 text-warning-800"><CircleDollarSign className="h-4 w-4" /></span>
+                <p className="text-sm font-extrabold text-ink">{locale === 'ar' ? 'إجمالي الاستحقاقات' : 'Total dues'}</p>
+              </div>
+              <p className="mt-2 text-lg font-extrabold tabular-nums text-scarlet-800">{money(receivablesTotal)}</p>
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            <div>
+              <p className="flex items-center gap-2 text-sm font-extrabold text-ink"><Stethoscope className="h-4 w-4 text-scarlet-700" />{locale === 'ar' ? 'الأطباء' : 'Doctors'}</p>
+              {doctorReceivables.length === 0 ? (
+                <p className="py-2 text-xs font-semibold text-ink-muted">{locale === 'ar' ? 'لا توجد استحقاقات مسندة.' : 'No assigned entitlements.'}</p>
+              ) : doctorReceivables.map((row) => (
+                <div key={`doctor-${row.id}`} className="flex items-center justify-between gap-3 rounded-xl border border-line bg-surface p-3">
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-extrabold text-ink">{row.name}</p>
+                    <p className="mt-0.5 text-[11px] font-semibold text-ink-muted">
+                      {locale === 'ar' ? 'الخدمات المسندة' : 'Assigned services'}: {row.count} · {locale === 'ar' ? 'المرضى' : 'Patients'}: {row.patients ?? 0}
+                    </p>
+                    <p className="mt-0.5 text-[11px] font-semibold text-ink-muted">
+                      {locale === 'ar' ? 'القسم' : 'Department'}: {locale === 'ar' ? row.department_name_ar : row.department_name_en || '—'}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-3">
+                    <div className="text-start">
+                      <p className="text-[10px] font-semibold text-ink-muted">{locale === 'ar' ? 'الاستحقاق' : 'Entitlement'}</p>
+                      <p className="text-sm font-extrabold tabular-nums text-scarlet-800">{money(Number(row.amount))}</p>
+                    </div>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setEntitlementTarget({
+                          id: Number(row.id),
+                          name: row.name,
+                          role: row.role,
+                          amount: Number(row.amount || 0),
+                          count: Number(row.count || 0),
+                          patients: row.patients,
+                          department_id: row.department_id,
+                          department_name_ar: row.department_name_ar,
+                          department_name_en: row.department_name_en,
+                        })
+                        setEntitlementSendOpen(true)
+                      }}
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                      {locale === 'ar' ? 'إرسال الاستحقاق' : 'Send entitlement'}
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div>
+              <p className="flex items-center gap-2 text-sm font-extrabold text-ink"><Users className="h-4 w-4 text-success-700" />{locale === 'ar' ? 'الممرضون' : 'Nurses'}</p>
+              {nurseReceivables.length === 0 ? (
+                <p className="py-2 text-xs font-semibold text-ink-muted">{locale === 'ar' ? 'لا توجد استحقاقات مسندة.' : 'No assigned entitlements.'}</p>
+              ) : nurseReceivables.map((row) => (
+                <div key={`nurse-${row.id}`} className="flex items-center justify-between gap-3 rounded-xl border border-line bg-surface p-3">
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-extrabold text-ink">{row.name}</p>
+                    <p className="mt-0.5 text-[11px] font-semibold text-ink-muted">
+                      {locale === 'ar' ? 'الخدمات المسندة' : 'Assigned services'}: {row.count} · {locale === 'ar' ? 'المرضى' : 'Patients'}: {row.patients ?? 0}
+                    </p>
+                    <p className="mt-0.5 text-[11px] font-semibold text-ink-muted">
+                      {locale === 'ar' ? 'القسم' : 'Department'}: {locale === 'ar' ? row.department_name_ar : row.department_name_en || '—'}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-3">
+                    <div className="text-start">
+                      <p className="text-[10px] font-semibold text-ink-muted">{locale === 'ar' ? 'الاستحقاق' : 'Entitlement'}</p>
+                      <p className="text-sm font-extrabold tabular-nums text-scarlet-800">{money(Number(row.amount))}</p>
+                    </div>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setEntitlementTarget({
+                          id: Number(row.id),
+                          name: row.name,
+                          role: row.role,
+                          amount: Number(row.amount || 0),
+                          count: Number(row.count || 0),
+                          patients: row.patients,
+                          department_id: row.department_id,
+                          department_name_ar: row.department_name_ar,
+                          department_name_en: row.department_name_en,
+                        })
+                        setEntitlementSendOpen(true)
+                      }}
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                      {locale === 'ar' ? 'إرسال الاستحقاق' : 'Send entitlement'}
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal
+        open={entitlementSendOpen}
+        onClose={() => { setEntitlementSendOpen(false); setEntitlementTarget(null) }}
+        title={locale === 'ar' ? 'إرسال استحقاق' : 'Send entitlement'}
+        description={entitlementTarget ? `${entitlementTarget.name} · ${money(entitlementTarget.amount)}` : undefined}
+        footer={
+          <div className="flex items-center justify-end gap-2">
+            <Button variant="outline" onClick={() => { setEntitlementSendOpen(false); setEntitlementTarget(null) }}>
+              <X className="h-4 w-4" />
+              {locale === 'ar' ? 'إغلاق' : 'Close'}
+            </Button>
+            <Button
+              onClick={() => {
+                if (!entitlementTarget) return
+                const rows = entitlementMethods.filter((row) => Number(row.amount) > 0)
+                sendEntitlementMutation.mutate({
+                  staff_id: entitlementTarget.id,
+                  methods: rows.map((row) => ({ method: row.code, amount: Number(row.amount) })),
+                })
+              }}
+              loading={sendEntitlementMutation.isPending}
+              disabled={entitlementMethods.every((row) => !(Number(row.amount) > 0))}
+            >
+              <Check className="h-4 w-4" />
+              {locale === 'ar' ? 'تأكيد الإرسال' : 'Confirm send'}
+            </Button>
+          </div>
+        }
+      >
+        {entitlementTarget ? (
+          <div className="space-y-4">
+            <div className="rounded-2xl border border-line bg-surface p-4 text-sm">
+              <div className="flex items-center justify-between gap-3">
+                <span className="font-extrabold text-ink">{locale === 'ar' ? 'المستلم' : 'Recipient'}</span>
+                <b className="text-ink">{entitlementTarget.name}</b>
+              </div>
+              <div className="mt-2 flex items-center justify-between gap-3">
+                <span className="font-extrabold text-ink">{locale === 'ar' ? 'الاستحقاق المستحق' : 'Entitlement due'}</span>
+                <b className="tabular-nums text-scarlet-800">{money(entitlementTarget.amount)}</b>
+              </div>
+              <div className="mt-2 flex items-center justify-between gap-3">
+                <span className="font-extrabold text-ink">{locale === 'ar' ? 'الخدمات المسندة' : 'Assigned services'}</span>
+                <b className="tabular-nums text-ink">{entitlementTarget.count}</b>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              {entitlementMethods.map((row) => (
+                <div key={row.key} className="flex items-center gap-2 rounded-xl border border-line bg-surface p-2.5">
+                  <Select
+                    value={row.code}
+                    onChange={(event) => setEntitlementMethods((rows) => rows.map((item) => (item.key === row.key ? { ...item, code: event.target.value } : item)))}
+                    className="h-10 min-w-[180px] text-sm font-semibold"
+                    disabled={sendEntitlementMutation.isPending}
+                  >
+                    {methods.map((method) => (
+                      <option key={method.id} value={method.code}>{locale === 'ar' ? method.name_ar : method.name_en || method.name_ar}</option>
+                    ))}
+                  </Select>
+                  <Input
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    value={row.amount}
+                    onChange={(event) => setEntitlementMethods((rows) => rows.map((item) => (item.key === row.key ? { ...item, amount: event.target.value } : item)))}
+                    placeholder="0.00"
+                    className="h-10 w-full text-sm"
+                    disabled={sendEntitlementMutation.isPending}
+                  />
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setEntitlementMethods((rows) => rows.filter((item) => item.key !== row.key))}
+                    disabled={sendEntitlementMutation.isPending || entitlementMethods.length <= 1}
+                  >
+                    <X className="h-4 w-4" />
+                  </Button>
+                </div>
+              ))}
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setEntitlementMethods((rows) => [...rows, { key: `ent-${Date.now()}`, code: methods[0]?.code ?? 'cash', amount: '' }])}
+                disabled={sendEntitlementMutation.isPending}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {locale === 'ar' ? 'إضافة طريقة دفع' : 'Add payment method'}
+              </Button>
+            </div>
+
+            <div className="rounded-2xl border border-line bg-surface p-3.5 text-sm">
+              <div className="flex items-center justify-between gap-3">
+                <span className="font-extrabold text-ink">{locale === 'ar' ? 'إجمالي الإرسال' : 'Total to send'}</span>
+                <b className="tabular-nums text-scarlet-800">{money(Number(entitlementMethods.reduce((sum, row) => sum + (Number(row.amount) || 0), 0)))}</b>
+              </div>
+              <p className="mt-1 text-[11px] font-semibold text-ink-muted">
+                {locale === 'ar' ? 'الاستحقاق غير مرتكب بعد' : 'Entitlement not sent yet'} · {money(entitlementTarget?.amount ?? 0)}
+              </p>
+            </div>
+          </div>
+        ) : null}
+      </Modal>
+
+      <Modal
         open={reportModalOpen}
         onClose={() => setReportModalOpen(false)}
         title={locale === 'ar' ? 'تقرير المستخدم في الوردية' : 'User shift report'}
@@ -3602,6 +3939,20 @@ export function ReceptionPage() {
         }
       >
         <div className="space-y-4">
+          {canOverrideDepartments && reportUserOptions.length > 0 ? (
+            <div>
+              <label className="mb-1.5 block text-xs font-bold text-ink-muted">{locale === 'ar' ? 'المستخدم أو القسم' : 'User or department'}</label>
+              <Select value={reportUserId} onChange={(event) => setReportUserId(event.target.value)} className="h-10 text-sm font-semibold">
+                {reportUserOptions.map((option) => (
+                  <option key={option.id} value={option.id}>
+                    {option.kind === 'user'
+                      ? `${option.name} · ${locale === 'ar' ? 'إيرادات' : 'Revenue'}`
+                      : `${option.name} · ${option.role === 'doctor' ? (locale === 'ar' ? 'طبيب' : 'Doctor') : (locale === 'ar' ? 'ممرض' : 'Nurse')}`}
+                  </option>
+                ))}
+              </Select>
+            </div>
+          ) : null}
           <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-scarlet-950 via-scarlet-800 to-scarlet-700 p-5 text-white shadow-lg">
             <div className="pointer-events-none absolute -left-10 -top-12 h-40 w-40 rounded-full bg-white/10 blur-3xl" />
             <div className="pointer-events-none absolute -bottom-16 -right-10 h-48 w-48 rounded-full bg-white/5 blur-3xl" />
@@ -3618,7 +3969,7 @@ export function ReceptionPage() {
               <div className="flex flex-wrap items-center gap-2">
                 <span className="inline-flex items-center gap-2 rounded-xl bg-white/10 px-3 py-2 text-xs font-bold ring-1 ring-white/15">
                   <UserRound className="h-4 w-4" />
-                  {currentUser?.name ?? '—'} · @{currentUser?.username ?? '—'}
+                  {effectiveReportEntry?.name ?? currentUser?.name ?? '—'} · @{currentUser?.username ?? '—'}
                 </span>
                 <span className="inline-flex items-center gap-2 rounded-xl bg-white/10 px-3 py-2 text-xs font-bold ring-1 ring-white/15">
                   <CalendarDays className="h-4 w-4" />

@@ -1160,6 +1160,7 @@ export interface ReceptionShiftTotals {
   receipts_count: number
   paid_receipts_count: number
   unpaid_receipts_count: number
+  sent_entitlement?: number
   by_payment_method: Array<{ id: number | null; code: string; name_ar: string; name_en?: string | null; amount: number; count: number }>
   by_user: Array<{ id: number | null; name: string; username: string; amount: number; count: number; by_payment_method?: Array<{ id: number | null; code: string; name_ar: string; name_en?: string | null; amount: number; count: number }> }>
   by_department: Array<{ id: number | null; name_ar: string; name_en?: string | null; amount: number; count: number }>
@@ -1175,6 +1176,10 @@ export interface ReceptionShiftTotals {
     salary_account?: Pick<Account, 'id' | 'code' | 'name_ar' | 'name_en'> | null
     amount: number
     count: number
+    patients?: number
+    department_id?: number | null
+    department_name_ar?: string | null
+    department_name_en?: string | null
   }>
 }
 
