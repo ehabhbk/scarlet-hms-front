@@ -7,16 +7,22 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  CalendarDays,
   CheckCircle2,
   ClipboardList,
   FileText,
+  FlaskConical,
   HeartPulse,
   Loader2,
   Lock,
+  Pill,
   Plus,
   Printer,
+  Receipt,
   Save,
+  ScanLine,
   Stethoscope,
+  User,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { PageHeader, EmptyState } from '@/components/ui/PageHeader'
@@ -28,9 +34,10 @@ import { Tabs } from '@/components/ui/Tabs'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { StatusBadge } from '@/components/ui/StatusBadge'
 import { api, parseApiError } from '@/lib/api'
-import type { ApiEnvelope, Encounter, VitalSign } from '@/lib/types'
+import type { ApiEnvelope, Appointment, Encounter, LabOrder, Prescription, QueueBoard, QueueTicket, RadiologyOrder, ReceptionVisit, VitalSign } from '@/lib/types'
 import { formatDate, formatDateTime, nameOf, patientDisplayName } from '@/lib/format'
 import { useLocale } from '@/hooks/useLocale'
+import { useAuthStore } from '@/stores/auth'
 import { usePermission } from '@/hooks/useMeta'
 
 interface ClinicalForm {
@@ -81,6 +88,7 @@ export function EncounterDetailPage() {
   const navigate = useNavigate()
   const params = useParams()
   const encounterId = Number(params.id)
+  const user = useAuthStore((state) => state.user)
   const queryClient = useQueryClient()
   const canUpdate = usePermission('encounters.update')
   const canSign = usePermission('encounters.sign')
@@ -97,6 +105,7 @@ export function EncounterDetailPage() {
   const [diagnosisForm, setDiagnosisForm] = useState(emptyDiagnosis)
   const [noteForm, setNoteForm] = useState(emptyNote)
   const [tab, setTab] = useState('clinical')
+  const [callOpen, setCallOpen] = useState(false)
 
   const { data: encounter, isLoading } = useQuery({
     queryKey: ['encounter', encounterId],
@@ -119,11 +128,97 @@ export function EncounterDetailPage() {
     })
   }, [encounter])
 
+  const branchId = Number(user?.branch_id ?? 0) || undefined
+  const departmentId = encounter?.department_id ?? undefined
+
+  const { data: queueBoard } = useQuery({
+    queryKey: ['queue-board', branchId, departmentId, encounterId],
+    queryFn: async () => {
+      const { data } = await api.get<ApiEnvelope<QueueBoard>>('/queues', {
+        params: {
+          branch_id: branchId,
+          department_id: departmentId,
+        },
+      })
+      return data.data
+    },
+    enabled: Boolean(branchId && departmentId),
+  })
+
+  const { data: previousEncounters } = useQuery({
+    queryKey: ['encounters', 'patient-history', encounter?.patient?.id],
+    queryFn: async () => {
+      const { data } = await api.get<ApiEnvelope<Encounter[]>>('/encounters', {
+        params: { patient_id: encounter?.patient?.id, per_page: 10 },
+      })
+      return data.data
+    },
+    enabled: Boolean(encounter?.patient?.id),
+  })
+
+  const { data: labOrders } = useQuery({
+    queryKey: ['lab-orders', 'patient', encounter?.patient?.id],
+    queryFn: async () => {
+      const { data } = await api.get<ApiEnvelope<LabOrder[]>>('/lab-orders', {
+        params: { patient_id: encounter?.patient?.id, per_page: 10 },
+      })
+      return data.data
+    },
+    enabled: Boolean(encounter?.patient?.id),
+  })
+
+  const { data: radiologyOrders } = useQuery({
+    queryKey: ['radiology-orders', 'patient', encounter?.patient?.id],
+    queryFn: async () => {
+      const { data } = await api.get<ApiEnvelope<RadiologyOrder[]>>('/radiology-orders', {
+        params: { patient_id: encounter?.patient?.id, per_page: 10 },
+      })
+      return data.data
+    },
+    enabled: Boolean(encounter?.patient?.id),
+  })
+
+  const { data: prescriptions } = useQuery({
+    queryKey: ['prescriptions', 'patient', encounter?.patient?.id],
+    queryFn: async () => {
+      const { data } = await api.get<ApiEnvelope<Prescription[]>>('/prescriptions', {
+        params: { patient_id: encounter?.patient?.id, per_page: 10 },
+      })
+      return data.data
+    },
+    enabled: Boolean(encounter?.patient?.id),
+  })
+
+  const { data: appointments } = useQuery({
+    queryKey: ['appointments', 'patient', encounter?.patient?.id],
+    queryFn: async () => {
+      const { data } = await api.get<ApiEnvelope<Appointment[]>>('/appointments', {
+        params: { patient_id: encounter?.patient?.id, per_page: 10 },
+      })
+      return data.data
+    },
+    enabled: Boolean(encounter?.patient?.id),
+  })
+
+  const { data: patientVisits } = useQuery({
+    queryKey: ['reception', 'visits', 'patient', encounter?.patient?.id],
+    queryFn: async () => {
+      const { data } = await api.get<ApiEnvelope<ReceptionVisit[]>>('/reception/visits', {
+        params: { patient_id: encounter?.patient?.id, per_page: 10 },
+      })
+      return data.data
+    },
+    enabled: Boolean(encounter?.patient?.id),
+  })
+
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: ['encounter', encounterId] })
     void queryClient.invalidateQueries({ queryKey: ['encounters'] })
     void queryClient.invalidateQueries({ queryKey: ['patient-timeline'] })
     void queryClient.invalidateQueries({ queryKey: ['dashboard'] })
+    void queryClient.invalidateQueries({ queryKey: ['queues'] })
+    void queryClient.invalidateQueries({ queryKey: ['reception', 'public-queue'] })
+    void queryClient.invalidateQueries({ queryKey: ['reception', 'visits'] })
   }
 
   const saveMutation = useMutation({
@@ -146,8 +241,25 @@ export function EncounterDetailPage() {
       toast.success(t('encounters.signSuccess'))
       setSignOpen(false)
       invalidate()
+      setCallOpen(true)
     },
     onError: (error) => toast.error(parseApiError(error).message || t('encounters.signRequiresContent')),
+  })
+
+  const callNextMutation = useMutation({
+    mutationFn: async () => {
+      const { data } = await api.post<ApiEnvelope<QueueTicket>>('/queues/next', {
+        branch_id: branchId,
+        department_id: departmentId,
+        doctor_id: encounter?.doctor_id ?? undefined,
+      })
+      return data.data
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['queues'] })
+      void queryClient.invalidateQueries({ queryKey: ['reception', 'public-queue'] })
+    },
+    onError: (error) => toast.error(parseApiError(error).message || t('encounters.callNextSubtitle')),
   })
 
   const vitalsMutation = useMutation({
@@ -240,6 +352,10 @@ export function EncounterDetailPage() {
     { key: 'disposition', label: t('encounters.disposition'), rows: 2 },
   ]
 
+  const callTicket = queueBoard?.tickets
+    ? (queueBoard.tickets.find((ticket) => ticket.status === 'called' || ticket.status === 'in_progress') ?? queueBoard.tickets.find((ticket) => ticket.status === 'waiting')) ?? null
+    : null
+
   return (
     <div>
       <PageHeader
@@ -292,9 +408,17 @@ export function EncounterDetailPage() {
           value={tab}
           onChange={setTab}
           items={[
+            { id: 'patient', label: t('encounters.tabPatient') },
+            { id: 'visit', label: t('encounters.tabVisit') },
+            { id: 'previous', label: t('encounters.tabPrevious') },
+            { id: 'vitals', label: t('encounters.vitalSigns'), count: vitals.length },
             { id: 'clinical', label: t('encounters.clinicalSummary') },
-            { id: 'vitals', label: t('encounters.vitals'), count: vitals.length },
+            { id: 'lab', label: t('encounters.tabLab') },
+            { id: 'services', label: t('encounters.tabServices') },
             { id: 'diagnoses', label: t('encounters.diagnoses'), count: diagnoses.length },
+            { id: 'radiology', label: t('encounters.tabRadiology') },
+            { id: 'treatments', label: t('encounters.tabTreatments') },
+            { id: 'appointments', label: t('encounters.tabAppointments') },
             { id: 'notes', label: t('encounters.notes'), count: notes.length },
           ]}
         />
@@ -608,6 +732,296 @@ export function EncounterDetailPage() {
         </div>
       ) : null}
 
+      {tab === 'patient' ? (
+        <div className="card">
+          <div className="flex items-center justify-between border-b border-line px-5 py-4">
+            <div className="flex items-center gap-2">
+              <User className="h-4 w-4 text-scarlet-700" />
+              <h2 className="text-sm font-bold text-ink">{t('encounters.tabPatient')}</h2>
+            </div>
+          </div>
+          <div className="grid gap-4 p-5 xl:grid-cols-2">
+            <div className="rounded-xl border border-line bg-surface-muted/50 p-4">
+              <div className="flex items-center gap-3">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-scarlet-800 text-sm font-bold text-white">
+                  {patientDisplayName(patient, locale).charAt(0)}
+                </span>
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-bold text-ink">{patientDisplayName(patient, locale)}</p>
+                  <p className="text-[11px] text-ink-muted">{patient?.mrn}</p>
+                </div>
+              </div>
+              <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
+                <div className="rounded-lg bg-surface px-2.5 py-2">
+                  <p className="text-[10px] font-semibold text-ink-subtle">{locale === 'ar' ? 'النوع' : 'Gender'}</p>
+                  <p className="mt-0.5 text-xs font-bold text-ink">
+                    {patient?.gender === 'female' ? (locale === 'ar' ? 'أنثى' : 'Female') : patient?.gender === 'male' ? (locale === 'ar' ? 'ذكر' : 'Male') : (locale === 'ar' ? 'أخرى' : 'Other')}
+                  </p>
+                </div>
+                <div className="rounded-lg bg-surface px-2.5 py-2">
+                  <p className="text-[10px] font-semibold text-ink-subtle">{locale === 'ar' ? 'العمر' : 'Age'}</p>
+                  <p className="mt-0.5 text-xs font-bold text-ink">{patient?.age ?? '—'}</p>
+                </div>
+                <div className="rounded-lg bg-surface px-2.5 py-2">
+                  <p className="text-[10px] font-semibold text-ink-subtle">{locale === 'ar' ? 'فصيلة الدم' : 'Blood type'}</p>
+                  <p className="mt-0.5 text-xs font-bold text-ink">{patient?.blood_type ?? '—'}</p>
+                </div>
+                <div className="rounded-lg bg-surface px-2.5 py-2">
+                  <p className="text-[10px] font-semibold text-ink-subtle">{locale === 'ar' ? 'الهاتف' : 'Phone'}</p>
+                  <p className="mt-0.5 text-xs font-bold text-ink" dir="ltr">{patient?.phone ?? '—'}</p>
+                </div>
+              </div>
+              <div className="mt-3 space-y-1 text-xs">
+                <p className="text-ink-muted">{locale === 'ar' ? 'التاريخ الميلادي' : 'Date of birth'}: <span className="font-semibold text-ink">{patient?.date_of_birth ?? '—'}</span></p>
+                <p className="text-ink-muted">{locale === 'ar' ? 'العنوان' : 'Address'}: <span className="font-semibold text-ink">{patient?.address ?? '—'}</span></p>
+                <p className="text-ink-muted">{locale === 'ar' ? 'البريد الإلكتروني' : 'Email'}: <span className="font-semibold text-ink">{patient?.email ?? '—'}</span></p>
+              </div>
+            </div>
+            <div className="space-y-3">
+              <div>
+                <p className="mb-1.5 flex items-center gap-1.5 text-[11px] font-bold text-ink-muted">
+                  <AlertTriangle className="h-3.5 w-3.5 text-danger-600" />
+                  {t('encounters.allergies')}
+                </p>
+                {allergies.length ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    {allergies.map((allergy) => (
+                      <Badge key={allergy.id} tone="danger">{allergy.allergen}</Badge>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-ink-subtle">{locale === 'ar' ? 'لا توجد حساسية مسجلة' : 'No allergies recorded'}</p>
+                )}
+              </div>
+              <div>
+                <p className="mb-1.5 flex items-center gap-1.5 text-[11px] font-bold text-ink-muted">
+                  <HeartPulse className="h-3.5 w-3.5 text-scarlet-700" />
+                  {t('encounters.conditions')}
+                </p>
+                {conditions.length ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    {conditions.map((condition) => (
+                      <Badge key={condition.id} tone="scarlet">{locale === 'ar' ? condition.name_ar : condition.name_en || condition.name_ar}</Badge>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-ink-subtle">{locale === 'ar' ? 'لا توجد أمراض مزمنة' : 'No chronic conditions'}</p>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {tab === 'visit' ? (
+        <div className="card">
+          <div className="flex items-center justify-between border-b border-line px-5 py-4">
+            <div className="flex items-center gap-2">
+              <FileText className="h-4 w-4 text-scarlet-700" />
+              <h2 className="text-sm font-bold text-ink">{t('encounters.tabVisit')}</h2>
+            </div>
+          </div>
+          <div className="grid gap-4 p-5 sm:grid-cols-2 lg:grid-cols-3">
+            {[
+              { label: t('encounters.encounterNumber'), value: encounter.encounter_number },
+              { label: t('encounters.status'), value: encounter.is_signed ? t('encounters.signed') : encounter.status },
+              { label: t('encounters.type'), value: encounter.type },
+              { label: t('encounters.department'), value: encounter.department ? nameOf(encounter.department, locale) : '—' },
+              { label: t('encounters.doctor'), value: encounter.doctor?.name ?? '—' },
+              { label: t('encounters.branch'), value: encounter.branch ? nameOf(encounter.branch, locale) : '—' },
+            ].map((tile) => (
+              <div key={tile.label} className="rounded-xl border border-line bg-surface-muted/50 p-3">
+                <p className="text-[10px] font-semibold text-ink-subtle">{tile.label}</p>
+                <p className="mt-0.5 text-sm font-bold text-ink">{tile.value}</p>
+              </div>
+            ))}
+            <div className="rounded-xl border border-line bg-surface-muted/50 p-3">
+              <p className="text-[10px] font-semibold text-ink-subtle">{t('encounters.startedAt')}</p>
+              <p className="mt-0.5 text-sm font-bold text-ink">{formatDateTime(encounter.started_at, locale)}</p>
+            </div>
+            <div className="rounded-xl border border-line bg-surface-muted/50 p-3">
+              <p className="text-[10px] font-semibold text-ink-subtle">{t('encounters.signedAt')}</p>
+              <p className="mt-0.5 text-sm font-bold text-ink">{encounter.signed_at ? formatDateTime(encounter.signed_at, locale) : '—'}</p>
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {tab === 'previous' ? (
+        <div className="card">
+          <div className="flex items-center justify-between border-b border-line px-5 py-4">
+            <div className="flex items-center gap-2">
+              <ClipboardList className="h-4 w-4 text-scarlet-700" />
+              <h2 className="text-sm font-bold text-ink">{t('encounters.tabPrevious')}</h2>
+            </div>
+          </div>
+          {previousEncounters && previousEncounters.length ? (
+            <div className="divide-y divide-line">
+              {previousEncounters.filter((item) => item.id !== encounterId).map((item) => (
+                <div key={item.id} className="flex items-center justify-between gap-3 px-5 py-3.5">
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-ink">{item.encounter_number}</p>
+                    <p className="text-[11px] text-ink-muted">{item.department ? nameOf(item.department, locale) : '—'} · {item.doctor?.name ?? '—'}</p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Badge tone={item.is_signed ? 'success' : 'neutral'}>{item.is_signed ? t('encounters.signed') : item.status}</Badge>
+                    <span className="text-[11px] text-ink-muted">{formatDateTime(item.started_at, locale)}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <EmptyState icon={ClipboardList} title={t('encounters.noEncounters')} />
+          )}
+        </div>
+      ) : null}
+      {tab === 'lab' ? (
+        <div className="card">
+          <div className="flex items-center justify-between border-b border-line px-5 py-4">
+            <div className="flex items-center gap-2">
+              <FlaskConical className="h-4 w-4 text-scarlet-700" />
+              <h2 className="text-sm font-bold text-ink">{t('encounters.tabLab')}</h2>
+            </div>
+          </div>
+          {labOrders && labOrders.length ? (
+            <div className="divide-y divide-line">
+              {labOrders.map((order) => (
+                <div key={order.id} className="px-5 py-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-sm font-bold text-ink">{order.order_number}</p>
+                    <Badge tone={order.status === 'completed' ? 'success' : order.status === 'cancelled' ? 'neutral' : 'warning'}>{order.status}</Badge>
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-ink-muted">{order.doctor?.name ?? '—'} · {order.ordered_at ? formatDateTime(order.ordered_at, locale) : ''}</p>
+                  {order.items?.length ? (
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {order.items.map((item) => (
+                        <Badge key={item.id} tone="neutral">{item.test?.name_ar || item.test?.name_en || '—'}</Badge>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <EmptyState icon={FlaskConical} title={t('encounters.noLabOrders')} />
+          )}
+        </div>
+      ) : null}
+      {tab === 'services' ? (
+        <div className="card">
+          <div className="flex items-center justify-between border-b border-line px-5 py-4">
+            <div className="flex items-center gap-2">
+              <Receipt className="h-4 w-4 text-scarlet-700" />
+              <h2 className="text-sm font-bold text-ink">{t('encounters.tabServices')}</h2>
+            </div>
+          </div>
+          {patientVisits && patientVisits.length ? (
+            <div className="divide-y divide-line">
+              {patientVisits.map((visit) => (
+                <div key={visit.id} className="px-5 py-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-sm font-bold text-ink">{visit.receipt_number}</p>
+                    <Badge tone={visit.kind === 'registration' ? 'scarlet' : 'neutral'}>{visit.kind}</Badge>
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-ink-muted">
+                    {visit.queue_label ? t('queues.queueNumber') + ' ' + visit.queue_label : ''}
+                    {visit.amount ? ' · ' + t('encounters.services') + ': ' + visit.amount : ''}
+                  </p>
+                  {visit.items?.length ? (
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {visit.items.map((item) => (
+                        <Badge key={item.id} tone="neutral">{item.name_ar || item.name_en || '—'}</Badge>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <EmptyState icon={Receipt} title={t('encounters.noServices')} />
+          )}
+        </div>
+      ) : null}
+      {tab === 'radiology' ? (
+        <div className="card">
+          <div className="flex items-center justify-between border-b border-line px-5 py-4">
+            <div className="flex items-center gap-2">
+              <ScanLine className="h-4 w-4 text-scarlet-700" />
+              <h2 className="text-sm font-bold text-ink">{t('encounters.tabRadiology')}</h2>
+            </div>
+          </div>
+          {radiologyOrders && radiologyOrders.length ? (
+            <div className="divide-y divide-line">
+              {radiologyOrders.map((order) => (
+                <div key={order.id} className="px-5 py-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-sm font-bold text-ink">{order.order_number}</p>
+                    <Badge tone={order.status === 'completed' ? 'success' : 'neutral'}>{order.status}</Badge>
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-ink-muted">{order.doctor?.name ?? '—'} · {order.ordered_at ? formatDateTime(order.ordered_at, locale) : ''}</p>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <EmptyState icon={ScanLine} title={t('encounters.noRadiologyOrders')} />
+          )}
+        </div>
+      ) : null}
+      {tab === 'treatments' ? (
+        <div className="card">
+          <div className="flex items-center justify-between border-b border-line px-5 py-4">
+            <div className="flex items-center gap-2">
+              <Pill className="h-4 w-4 text-scarlet-700" />
+              <h2 className="text-sm font-bold text-ink">{t('encounters.tabTreatments')}</h2>
+            </div>
+          </div>
+          {prescriptions && prescriptions.length ? (
+            <div className="divide-y divide-line">
+              {prescriptions.map((prescription) => (
+                <div key={prescription.id} className="px-5 py-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-sm font-bold text-ink">{prescription.prescription_number}</p>
+                    <Badge tone={prescription.status === 'dispensed' ? 'success' : 'warning'}>{prescription.status}</Badge>
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-ink-muted">{prescription.doctor?.name ?? '—'} · {prescription.prescribed_at ? formatDateTime(prescription.prescribed_at, locale) : ''}</p>
+                  {prescription.items?.length ? (
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {prescription.items.map((item) => (
+                        <Badge key={item.id} tone="neutral">{item.medication?.name_ar || item.medication?.name_en || '—'}</Badge>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <EmptyState icon={Pill} title={t('encounters.noPrescriptions')} />
+          )}
+        </div>
+      ) : null}
+      {tab === 'appointments' ? (
+        <div className="card">
+          <div className="flex items-center justify-between border-b border-line px-5 py-4">
+            <div className="flex items-center gap-2">
+              <CalendarDays className="h-4 w-4 text-scarlet-700" />
+              <h2 className="text-sm font-bold text-ink">{t('encounters.tabAppointments')}</h2>
+            </div>
+          </div>
+          {appointments && appointments.length ? (
+            <div className="divide-y divide-line">
+              {appointments.map((appointment) => (
+                <div key={appointment.id} className="px-5 py-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-sm font-bold text-ink">{appointment.appointment_number}</p>
+                    <Badge tone={appointment.status === 'completed' ? 'success' : appointment.status === 'cancelled' ? 'neutral' : 'info'}>{appointment.status}</Badge>
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-ink-muted">{appointment.doctor?.name ?? '—'} · {appointment.scheduled_at ? formatDateTime(appointment.scheduled_at, locale) : ''}</p>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <EmptyState icon={CalendarDays} title={t('encounters.noAppointments')} />
+          )}
+        </div>
+      ) : null}
       {/* Vitals modal */}
       <Modal
         open={vitalsOpen}
@@ -775,6 +1189,51 @@ export function EncounterDetailPage() {
         </div>
       </Modal>
 
+      <Modal
+        open={callOpen}
+        onClose={() => setCallOpen(false)}
+        title={t('encounters.callNextTitle')}
+        description={t('encounters.callNextSubtitle')}
+      >
+        <div className="space-y-4">
+          {callTicket ? (
+            <>
+              <div className="rounded-xl border border-line bg-surface-muted/50 p-4 text-center">
+                <p className="text-[10px] font-semibold text-ink-subtle">{t('encounters.callPatient')}</p>
+                <p className="mt-0.5 text-lg font-bold text-ink">{callTicket.patient ? patientDisplayName(callTicket.patient, locale) : t('encounters.callPatient')}</p>
+                <div className="mt-2 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-[11px] text-ink-muted">
+                  <span>
+                    {t('encounters.callReceipt')}: <span className="font-bold text-ink">{callTicket.display_number}</span>
+                  </span>
+                  <span>
+                    {t('encounters.callDepartment')}: <span className="font-bold text-ink">{callTicket.department ? nameOf(callTicket.department, locale) : '—'}</span>
+                  </span>
+                  <span>
+                    {t('encounters.callDoctor')}: <span className="font-bold text-ink">{callTicket.doctor?.name ?? '—'}</span>
+                  </span>
+                </div>
+              </div>
+              <div className="rounded-xl border border-line bg-scarlet-50 px-4 py-3 text-center">
+                <p className="text-sm font-bold text-scarlet-800">{t('encounters.callPrompt', { patient: callTicket.patient ? patientDisplayName(callTicket.patient, locale) : '', department: callTicket.department ? nameOf(callTicket.department, locale) : '', doctor: callTicket.doctor?.name ?? '' })}</p>
+              </div>
+              <div className="flex items-center justify-center gap-2">
+                {callTicket.encounter_id ? (
+                  <Button onClick={() => navigate('/encounters/' + callTicket.encounter_id)}>{t('encounters.callGoToPatient')}</Button>
+                ) : null}
+                {!callTicket.encounter_id ? (
+                  <Button loading={callNextMutation.isPending} onClick={() => callNextMutation.mutate()}>{t('encounters.callNow')}</Button>
+                ) : null}
+                <Button variant="outline" onClick={() => setCallOpen(false)}>{t('encounters.callClose')}</Button>
+              </div>
+            </>
+          ) : (
+            <div className="rounded-xl border border-line bg-surface-muted/50 p-6 text-center">
+              <p className="text-sm font-bold text-ink">{t('encounters.callNoNext')}</p>
+              <Button loading={callNextMutation.isPending} onClick={() => callNextMutation.mutate()}>{t('encounters.callNow')}</Button>
+            </div>
+          )}
+        </div>
+      </Modal>
       <ConfirmDialog
         open={signOpen}
         onClose={() => setSignOpen(false)}

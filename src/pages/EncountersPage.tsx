@@ -1,25 +1,22 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { FileText, Plus, Search, Stethoscope } from 'lucide-react'
+import { Plus, Stethoscope } from 'lucide-react'
 import { toast } from 'sonner'
-import { PageHeader, EmptyState, TableSkeleton } from '@/components/ui/PageHeader'
+import { PageHeader, EmptyState } from '@/components/ui/PageHeader'
 import { Button } from '@/components/ui/Button'
-import { Field, Input, Select, Textarea } from '@/components/ui/Field'
+import { Field, Select, Textarea } from '@/components/ui/Field'
 import { Modal } from '@/components/ui/Modal'
 import { Avatar } from '@/components/ui/Avatar'
 import { Badge } from '@/components/ui/Badge'
-import { Tabs } from '@/components/ui/Tabs'
-import { StatusBadge } from '@/components/ui/StatusBadge'
 import { PatientPicker } from '@/components/patients/PatientPicker'
 import { api, parseApiError } from '@/lib/api'
-import type { ApiEnvelope, Encounter, Patient, PatientDetail } from '@/lib/types'
+import type { ApiEnvelope, Encounter, Patient, PatientDetail, ReceptionDepartment, ReceptionShiftSummary } from '@/lib/types'
 import { formatDateTime, nameOf, patientDisplayName } from '@/lib/format'
 import { useLocale } from '@/hooks/useLocale'
-import { useDebouncedValue } from '@/hooks/useDebouncedValue'
 import { useAuthStore } from '@/stores/auth'
-import { useMeta, usePermission } from '@/hooks/useMeta'
+import { useMeta, usePermission, useAnyPermission } from '@/hooks/useMeta'
 
 interface EncounterForm {
   patient: Patient | null
@@ -39,11 +36,8 @@ export function EncountersPage() {
   const user = useAuthStore((state) => state.user)
   const { data: meta } = useMeta()
   const canCreate = usePermission('encounters.create')
+  const canViewReception = useAnyPermission(['reception.view', 'reception.manage'])
 
-  const [filter, setFilter] = useState('all')
-  const [date, setDate] = useState('')
-  const [search, setSearch] = useState('')
-  const debouncedSearch = useDebouncedValue(search.trim(), 350)
   const [createOpen, setCreateOpen] = useState(searchParams.get('new') === '1')
   const [form, setForm] = useState<EncounterForm>(() => ({
     patient: null,
@@ -71,29 +65,61 @@ export function EncountersPage() {
     }
   }, [initialPatient, form.patient])
 
-  const { data, isLoading } = useQuery({
-    queryKey: ['encounters', { filter, date, search: debouncedSearch }],
+  const branchId = Number(user?.branch_id ?? 0) || undefined
+  const departmentId = user?.department_id ? Number(user.department_id) : undefined
+
+  const ownDepartment = useMemo(() => {
+    const list = meta?.departments ?? []
+    if (!departmentId) return null
+    return list.find((department) => department.id === departmentId) ?? null
+  }, [meta, departmentId])
+
+  const { data: shiftSummary } = useQuery({
+    queryKey: ['reception', 'shifts', 'current'],
+    queryFn: async () => {
+      const { data } = await api.get<ApiEnvelope<ReceptionShiftSummary>>('/reception/shifts/current')
+      return data.data
+    },
+    enabled: canViewReception,
+  })
+
+  const { data: departmentsView } = useQuery({
+    queryKey: ['reception', 'departments'],
+    queryFn: async () => {
+      const { data } = await api.get<ApiEnvelope<ReceptionDepartment[]>>('/reception/departments')
+      return data.data
+    },
+    enabled: canViewReception,
+  })
+
+  const openDepartment = useMemo(() => {
+    if (!departmentsView) return null
+    const mine = departmentsView.find((department) => department.id === departmentId)
+    if (mine?.is_open) return mine
+    return departmentsView.find((department) => department.is_open) ?? null
+  }, [departmentsView, departmentId])
+
+  const { data: encounters, isLoading: encountersLoading } = useQuery({
+    queryKey: ['encounters', 'clinic', branchId, departmentId],
     queryFn: async () => {
       const { data } = await api.get<ApiEnvelope<Encounter[]>>('/encounters', {
         params: {
+          department_id: departmentId,
+          open: 1,
           per_page: 50,
-          date: date || undefined,
-          search: debouncedSearch || undefined,
-          ...(filter === 'open' ? { open: 1 } : {}),
-          ...(filter === 'signed' ? { status: 'completed' } : {}),
+          ...(branchId ? { branch_id: branchId } : {}),
         },
       })
       return data.data
     },
-    placeholderData: (previous) => previous,
+    enabled: Boolean(branchId && departmentId),
   })
 
-  const departments = useMemo(() => {
-    if (!meta) return []
-    return form.branch_id
-      ? meta.departments.filter((department) => department.branch_id === Number(form.branch_id))
-      : meta.departments
-  }, [meta, form.branch_id])
+  const patientQueue = useMemo(() => {
+    const list = encounters ?? []
+    const visible = list.filter((encounter) => !encounter.doctor_id || encounter.doctor_id === user?.id)
+    return [...visible].sort((a, b) => (a.started_at < b.started_at ? -1 : a.started_at > b.started_at ? 1 : 0))
+  }, [encounters, user?.id])
 
   const createMutation = useMutation({
     mutationFn: async () => {
@@ -121,6 +147,27 @@ export function EncountersPage() {
     onError: (error) => toast.error(parseApiError(error).message || t('errors.generic')),
   })
 
+  const startExamMutation = useMutation({
+    mutationFn: async (encounter: Encounter) => {
+      const { data } = await api.post<ApiEnvelope<Encounter>>('/encounters', {
+        patient_id: encounter.patient_id,
+        branch_id: Number(encounter.branch_id),
+        department_id: Number(encounter.department_id),
+        doctor_id: user?.id,
+        type: 'outpatient',
+        chief_complaint: encounter.chief_complaint,
+      })
+      return data.data
+    },
+    onSuccess: (encounter) => {
+      toast.success(t('encounters.startEncounter'))
+      void queryClient.invalidateQueries({ queryKey: ['encounters'] })
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] })
+      navigate(`/encounters/${encounter.id}`)
+    },
+    onError: (error) => toast.error(parseApiError(error).message || t('encounters.encounterStarted')),
+  })
+
   const closeCreate = () => {
     setCreateOpen(false)
     const next = new URLSearchParams(searchParams)
@@ -129,11 +176,27 @@ export function EncountersPage() {
     setSearchParams(next, { replace: true })
   }
 
+  const departments = useMemo(() => {
+    if (!meta) return []
+    return form.branch_id
+      ? meta.departments.filter((department) => department.branch_id === Number(form.branch_id))
+      : meta.departments
+  }, [meta, form.branch_id])
+
+  if (encountersLoading) {
+    return (
+      <div className="flex min-h-[50vh] items-center justify-center gap-2 text-sm text-ink-muted">
+        <Stethoscope className="h-5 w-5 animate-spin text-scarlet-700" />
+        {t('common.loading')}
+      </div>
+    )
+  }
+
   return (
     <div>
       <PageHeader
-        title={t('encounters.title')}
-        subtitle={t('encounters.subtitle')}
+        title={t('clinic.title')}
+        subtitle={t('clinic.subtitle')}
         actions={
           canCreate ? (
             <Button onClick={() => setCreateOpen(true)}>
@@ -144,119 +207,141 @@ export function EncountersPage() {
         }
       />
 
-      <div className="card mb-4 flex flex-col gap-3 p-3 sm:p-4 lg:flex-row lg:items-center">
-        <Tabs
-          value={filter}
-          onChange={setFilter}
-          items={[
-            { id: 'all', label: t('encounters.filtersAll') },
-            { id: 'open', label: t('encounters.filtersOpen') },
-            { id: 'signed', label: t('encounters.filtersSigned') },
-          ]}
-        />
-        <div className="relative flex-1">
-          <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-subtle" />
-          <input
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder={t('common.searchPlaceholder')}
-            className="field h-10 ps-9"
-            aria-label={t('common.search')}
-          />
+      <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="card flex items-start gap-3 p-4">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-scarlet-50 text-scarlet-700">
+            <Stethoscope className="h-5 w-5" />
+          </div>
+          <div className="min-w-0">
+            <p className="text-[10px] font-semibold text-ink-subtle">{t('clinic.myDepartment')}</p>
+            <p className="mt-0.5 text-sm font-bold text-ink">{ownDepartment ? nameOf(ownDepartment, locale) : '—'}</p>
+            <p className="mt-0.5 text-[11px] text-ink-muted">{t('clinic.department')}: {ownDepartment?.code ?? '—'}</p>
+          </div>
         </div>
-        <Input type="date" value={date} onChange={(event) => setDate(event.target.value)} className="h-10 lg:w-44" aria-label={t('common.date')} />
+        <div className="card flex items-start gap-3 p-4">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-scarlet-50 text-scarlet-700">
+            <Stethoscope className="h-5 w-5" />
+          </div>
+          <div className="min-w-0">
+            <p className="text-[10px] font-semibold text-ink-subtle">{t('clinic.currentShift')}</p>
+            <p className="mt-0.5 text-sm font-bold text-ink">{shiftSummary?.shift?.shift_number ?? '—'}</p>
+            <p className="mt-0.5 text-[11px] text-ink-muted">{shiftSummary?.shift?.opened_at ? formatDateTime(shiftSummary.shift.opened_at, locale) : ''}</p>
+          </div>
+        </div>
+        <div className="card flex items-start gap-3 p-4">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-scarlet-50 text-scarlet-700">
+            <Stethoscope className="h-5 w-5" />
+          </div>
+          <div className="min-w-0">
+            <p className="text-[10px] font-semibold text-ink-subtle">{t('clinic.doctorOnDuty')}</p>
+            <p className="mt-0.5 text-sm font-bold text-ink">
+              {shiftSummary?.open_departments?.find((session) => session.department_id === departmentId)?.doctor_name ?? openDepartment?.doctor_name ?? '—'}
+            </p>
+            <p className="mt-0.5 text-[11px] text-ink-muted">
+              {t('clinic.nurseOnDuty')}: {shiftSummary?.open_departments?.find((session) => session.department_id === departmentId)?.nurse_name ?? openDepartment?.nurse_name ?? '—'}
+            </p>
+          </div>
+        </div>
+        <div className="card flex items-start gap-3 p-4">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-scarlet-50 text-scarlet-700">
+            <Stethoscope className="h-5 w-5" />
+          </div>
+          <div className="min-w-0">
+            <p className="text-[10px] font-semibold text-ink-subtle">{t('clinic.waitingPatients')}</p>
+            <p className="mt-0.5 text-sm font-bold text-ink">{patientQueue.length}</p>
+            <p className="mt-0.5 text-[11px] text-ink-muted">{t('clinic.patientList')}</p>
+          </div>
+        </div>
       </div>
 
-      <div className="table-shell">
-        {isLoading ? (
-          <TableSkeleton rows={7} />
-        ) : data?.length ? (
-          <div className="overflow-x-auto">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>{t('encounters.encounterNumber')}</th>
-                  <th>{t('encounters.patient')}</th>
-                  <th>{t('encounters.doctor')} / {t('encounters.department')}</th>
-                  <th>{t('encounters.startedAt')}</th>
-                  <th>{t('encounters.diagnoses')}</th>
-                  <th>{t('common.status')}</th>
-                  <th className="text-end">{t('common.actions')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.map((encounter) => (
-                  <tr key={encounter.id} className="cursor-pointer" onClick={() => navigate(`/encounters/${encounter.id}`)}>
-                    <td>
-                      <span className="font-mono text-xs font-bold text-scarlet-800">{encounter.encounter_number}</span>
-                      <p className="mt-0.5 text-[10px] text-ink-subtle">#{encounter.id}</p>
-                    </td>
-                    <td>
-                      <div className="flex items-center gap-2.5">
-                        <Avatar name={patientDisplayName(encounter.patient, locale)} size="sm" tone="neutral" />
-                        <div className="min-w-0">
-                          <Link
-                            to={`/patients/${encounter.patient_id}`}
-                            onClick={(event) => event.stopPropagation()}
-                            className="block truncate text-sm font-semibold text-ink hover:text-scarlet-800"
-                          >
-                            {patientDisplayName(encounter.patient, locale)}
-                          </Link>
-                          <p className="text-[10px] text-ink-muted">{encounter.patient?.mrn}</p>
-                        </div>
-                      </div>
-                    </td>
-                    <td className="text-sm">
-                      <p className="font-medium text-ink">{encounter.doctor?.name ?? '—'}</p>
-                      <p className="text-[11px] text-ink-muted">{encounter.department ? nameOf(encounter.department, locale) : '—'}</p>
-                    </td>
-                    <td className="whitespace-nowrap text-xs text-ink-muted">{formatDateTime(encounter.started_at, locale)}</td>
-                    <td>
-                      <Badge tone={encounter.diagnoses?.length ? 'scarlet' : 'neutral'}>
-                        {encounter.diagnoses?.length ?? 0}
-                      </Badge>
-                    </td>
-                    <td>
-                      {encounter.is_signed ? (
-                        <Badge tone="success" dot>{t('encounters.signed')}</Badge>
-                      ) : (
-                        <StatusBadge status={encounter.status} />
-                      )}
-                    </td>
-                    <td>
-                      <div className="flex justify-end">
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          onClick={(event) => {
-                            event.stopPropagation()
-                            navigate(`/encounters/${encounter.id}`)
-                          }}
-                          title={t('encounters.viewEncounter')}
-                        >
-                          <FileText className="h-4 w-4" />
-                        </Button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+      <div className="grid gap-4 xl:grid-cols-2">
+        <div className="card">
+          <div className="flex items-center justify-between border-b border-line px-5 py-4">
+            <div className="flex items-center gap-2">
+              <Stethoscope className="h-4 w-4 text-scarlet-700" />
+              <h2 className="text-sm font-bold text-ink">{t('clinic.patientList')}</h2>
+            </div>
           </div>
-        ) : (
-          <EmptyState
-            icon={Stethoscope}
-            title={t('encounters.noEncounters')}
-            action={
-              canCreate ? (
-                <Button onClick={() => setCreateOpen(true)}>
-                  <Plus className="h-4 w-4" />
-                  {t('encounters.startEncounter')}
-                </Button>
-              ) : undefined
-            }
-          />
-        )}
+          <div className="divide-y divide-line">
+            {patientQueue.length ? (
+              patientQueue.map((encounter) => (
+                <div
+                  key={encounter.id}
+                  className="flex cursor-pointer items-center justify-between gap-3 px-5 py-3.5 transition hover:bg-surface-muted/40"
+                  onClick={() => navigate(`/encounters/${encounter.id}`)}
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <Avatar name={patientDisplayName(encounter.patient, locale)} size="sm" tone="neutral" />
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-bold text-ink">{patientDisplayName(encounter.patient, locale)}</p>
+                      <p className="text-[11px] text-ink-muted">
+                        {encounter.patient?.mrn} · {encounter.patient?.age ?? ''} {t('common.years')}
+                        {encounter.patient?.gender ? ` · ${locale === 'ar' ? (encounter.patient.gender === 'female' ? 'أنثى' : 'ذكر') : (encounter.patient.gender === 'female' ? 'Female' : 'Male')}` : ''}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    {encounter.department ? <Badge tone="info">{nameOf(encounter.department, locale)}</Badge> : null}
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      title={t('encounters.startEncounter')}
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        startExamMutation.mutate(encounter)
+                      }}
+                      loading={startExamMutation.isPending}
+                    >
+                      <Stethoscope className="h-4 w-4" />
+                    </Button>
+                  </div>
+                </div>
+              ))
+            ) : (
+              <EmptyState icon={Stethoscope} title={t('clinic.noPatients')} />
+            )}
+          </div>
+        </div>
+
+        <div className="card">
+          <div className="flex items-center justify-between border-b border-line px-5 py-4">
+            <h2 className="text-sm font-bold text-ink">{t('clinic.currentShift')}</h2>
+          </div>
+          <div className="space-y-3 p-5">
+            {shiftSummary ? (
+              <>
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  <div className="rounded-lg bg-surface-muted/50 p-2.5">
+                    <p className="text-[10px] font-semibold text-ink-subtle">{t('clinic.shift')}</p>
+                    <p className="mt-0.5 font-bold text-ink">{shiftSummary.shift.shift_number}</p>
+                  </div>
+                  <div className="rounded-lg bg-surface-muted/50 p-2.5">
+                    <p className="text-[10px] font-semibold text-ink-subtle">{t('encounters.status')}</p>
+                    <p className="mt-0.5 font-bold text-ink">{shiftSummary.shift.status}</p>
+                  </div>
+                </div>
+                <div>
+                  <p className="mb-1.5 text-[11px] font-bold text-ink-muted">{t('clinic.openDepartments')}</p>
+                  {shiftSummary.open_departments?.length ? (
+                    <div className="space-y-2">
+                      {shiftSummary.open_departments.map((session) => (
+                        <div key={session.id} className="rounded-lg bg-surface-muted/50 p-2.5">
+                          <p className="text-xs font-bold text-ink">
+                            {session.doctor_name ?? '—'} · {session.nurse_name ?? '—'}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-ink-subtle">{locale === 'ar' ? 'لا توجد أقسام مفتوحة' : 'No open departments'}</p>
+                  )}
+                </div>
+              </>
+            ) : (
+              <p className="text-sm text-ink-muted">{locale === 'ar' ? 'لا يوجد مناوب حالي' : 'No current shift'}</p>
+            )}
+          </div>
+        </div>
       </div>
 
       <Modal

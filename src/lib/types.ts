@@ -325,6 +325,8 @@ export interface Encounter {
   department?: Department
   doctor_id?: number | null
   doctor?: User | null
+  nurse_id?: number | null
+  nurse?: User | null
   appointment_id?: number | null
   appointment?: Appointment | null
   type: string

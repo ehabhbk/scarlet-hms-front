@@ -101,7 +101,7 @@ function useNavSections(): NavSection[] {
         { to: '/patients', label: 'nav.patients', icon: Users, permission: 'patients.view', end: true },
         { to: '/appointments', label: 'nav.appointments', icon: CalendarDays, permission: 'appointments.view', end: true },
         { to: '/queues', label: 'nav.queues', icon: ListOrdered, permission: 'queues.view', end: true },
-        { to: '/encounters', label: 'nav.doctorNurse', icon: Stethoscope, permission: 'encounters.view', end: true },
+        { to: '/encounters', label: 'nav.clinic', icon: Stethoscope, permission: 'encounters.view', end: true },
         {
           to: '/laboratory',
           label: 'nav.laboratory',
