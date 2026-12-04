@@ -106,6 +106,7 @@ export function EncountersPage() {
   const [dateTo, setDateTo] = useState(today)
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [serviceDrafts, setServiceDrafts] = useState<Record<number, { doctor_id: string; nurse_ids: string[] }>>({})
+  const [assignOpen, setAssignOpen] = useState<Record<number, 'doctor' | 'nurse' | null>>({})
 
   const initialPatientId = searchParams.get('patient_id') ? Number(searchParams.get('patient_id')) : null
 
@@ -566,6 +567,7 @@ export function EncountersPage() {
                   (servicesQuery.data ?? []).map((item) => {
                     const draft = draftFor(item)
                     const quantity = item.quantity && item.quantity > 1 ? item.quantity : 1
+                    const assignMode = assignOpen[item.id] ?? null
                     return (
                       <div key={item.id} className="rounded-xl border border-line bg-surface p-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -583,44 +585,77 @@ export function EncountersPage() {
                             <Badge tone={item.is_paid ? 'success' : 'neutral'}>{item.is_paid ? t('clinic.paid') : t('clinic.unpaid')}</Badge>
                           </div>
                         </div>
-                        <div className="mt-2 flex flex-wrap items-center gap-3 text-[11px] text-ink-muted">
-                          <span>{t('encounters.doctor')}: <span className="font-semibold text-ink">{item.doctor_name ?? '—'}</span></span>
-                          <span>{t('encounters.selectNurses')}: <span className="font-semibold text-ink">{item.nurse_names?.length ? item.nurse_names.join(' · ') : '—'}</span></span>
+                        <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-ink-muted">
+                          <span className="inline-flex items-center gap-1">
+                            {t('encounters.doctor')}: <span className="font-semibold text-ink">{item.doctor_name ?? '—'}</span>
+                            <button
+                              type="button"
+                              title={t('encounters.assignDoctor')}
+                              aria-label={t('encounters.assignDoctor')}
+                              onClick={() => setAssignOpen((c) => ({ ...c, [item.id]: c[item.id] === 'doctor' ? null : 'doctor' }))}
+                              className={cn(
+                                'rounded-md p-1 transition',
+                                assignMode === 'doctor' ? 'bg-scarlet-100 text-scarlet-700' : 'text-ink-subtle hover:bg-scarlet-50 hover:text-scarlet-700',
+                              )}
+                            >
+                              <Stethoscope className="h-3.5 w-3.5" />
+                            </button>
+                          </span>
+                          <span className="inline-flex items-center gap-1">
+                            {t('encounters.selectNurses')}: <span className="font-semibold text-ink">{item.nurse_names?.length ? item.nurse_names.join(' · ') : '—'}</span>
+                            <button
+                              type="button"
+                              title={t('encounters.assignNurse')}
+                              aria-label={t('encounters.assignNurse')}
+                              onClick={() => setAssignOpen((c) => ({ ...c, [item.id]: c[item.id] === 'nurse' ? null : 'nurse' }))}
+                              className={cn(
+                                'rounded-md p-1 transition',
+                                assignMode === 'nurse' ? 'bg-scarlet-100 text-scarlet-700' : 'text-ink-subtle hover:bg-scarlet-50 hover:text-scarlet-700',
+                              )}
+                            >
+                              <Users className="h-3.5 w-3.5" />
+                            </button>
+                          </span>
                           {item.receipt_number ? <span>{t('encounters.callReceipt')}: <span className="font-semibold text-ink">{item.receipt_number}</span></span> : null}
                         </div>
-                        <div className="mt-2.5 flex flex-col gap-2 border-t border-line pt-2.5 sm:flex-row sm:items-end">
-                          <Field label={t('encounters.assignedDoctor')} className="flex-1">
-                            <Select value={draft.doctor_id} onChange={(event) => setDraft(item, { doctor_id: event.target.value })}>
-                              <option value="">{t('clinic.selectDoctor')}</option>
-                              {doctors.map((doctor) => (
-                                <option key={doctor.id} value={doctor.id}>
-                                  {doctor.name}{doctor.department ? ` — ${nameOf(doctor.department, locale)}` : ''}
-                                </option>
-                              ))}
-                            </Select>
-                          </Field>
-                          <Field label={t('encounters.assignedNurses')} className="flex-1">
-                            <select
-                              multiple
-                              value={draft.nurse_ids}
-                              onChange={(event) => setDraft(item, { nurse_ids: Array.from(event.target.selectedOptions, (option) => option.value) })}
-                              className="min-h-[2.5rem] w-full rounded-xl border border-line-strong bg-surface px-3 py-2 text-sm text-ink focus:border-scarlet-500 focus:outline-none focus:ring-2 focus:ring-scarlet-500/20"
+                        {assignMode ? (
+                          <div className="mt-2.5 flex flex-col gap-2 border-t border-line pt-2.5 sm:flex-row sm:items-end">
+                            {assignMode === 'doctor' ? (
+                              <Field label={t('encounters.assignedDoctor')} className="flex-1">
+                                <Select value={draft.doctor_id} onChange={(event) => setDraft(item, { doctor_id: event.target.value })}>
+                                  <option value="">{t('clinic.selectDoctor')}</option>
+                                  {doctors.map((doctor) => (
+                                    <option key={doctor.id} value={doctor.id}>
+                                      {doctor.name}{doctor.department ? ` — ${nameOf(doctor.department, locale)}` : ''}
+                                    </option>
+                                  ))}
+                                </Select>
+                              </Field>
+                            ) : (
+                              <Field label={t('encounters.assignedNurses')} className="flex-1">
+                                <select
+                                  multiple
+                                  value={draft.nurse_ids}
+                                  onChange={(event) => setDraft(item, { nurse_ids: Array.from(event.target.selectedOptions, (option) => option.value) })}
+                                  className="min-h-[2.5rem] w-full rounded-xl border border-line-strong bg-surface px-3 py-2 text-sm text-ink focus:border-scarlet-500 focus:outline-none focus:ring-2 focus:ring-scarlet-500/20"
+                                >
+                                  {nurses.map((nurse) => (
+                                    <option key={nurse.id} value={nurse.id}>
+                                      {nurse.name}{nurse.department ? ` — ${nameOf(nurse.department, locale)}` : ''}
+                                    </option>
+                                  ))}
+                                </select>
+                              </Field>
+                            )}
+                            <Button
+                              size="sm"
+                              loading={assignMutation.isPending && assignMutation.variables?.id === item.id}
+                              onClick={() => assignMutation.mutate(item)}
                             >
-                              {nurses.map((nurse) => (
-                                <option key={nurse.id} value={nurse.id}>
-                                  {nurse.name}{nurse.department ? ` — ${nameOf(nurse.department, locale)}` : ''}
-                                </option>
-                              ))}
-                            </select>
-                          </Field>
-                          <Button
-                            size="sm"
-                            loading={assignMutation.isPending && assignMutation.variables?.id === item.id}
-                            onClick={() => assignMutation.mutate(item)}
-                          >
-                            {t('common.save')}
-                          </Button>
-                        </div>
+                              {t('common.save')}
+                            </Button>
+                          </div>
+                        ) : null}
                       </div>
                     )
                   })
