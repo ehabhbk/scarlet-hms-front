@@ -211,6 +211,8 @@ export interface Appointment {
   cancelled_at?: string | null
   cancellation_reason?: string | null
   queue_ticket?: QueueTicket | null
+  created_by?: number | null
+  requested_by?: string | null
   created_at: string
 }
 
@@ -286,6 +288,37 @@ export interface VitalSign {
   flags?: string[]
 }
 
+export interface PatientVital extends VitalSign {
+  encounter_number?: string | null
+  encounter_started_at?: string | null
+}
+
+export interface EncounterServiceItem {
+  id: number
+  visit_id: number
+  receipt_number?: string | null
+  kind: 'service' | 'lab' | 'radiology'
+  code?: string | null
+  name_ar: string
+  name_en?: string | null
+  price: number
+  net_price?: number
+  patient_amount?: number
+  paid_amount?: number
+  doctor_id?: number | null
+  doctor_name?: string | null
+  nurse_id?: number | null
+  nurse_ids?: number[]
+  nurse_names?: string[]
+  is_paid: boolean
+}
+
+export interface EncounterCatalogs {
+  services: Array<Pick<Service, 'id' | 'code' | 'name_ar' | 'name_en' | 'category' | 'price'>>
+  lab_tests: Array<Pick<LabTest, 'id' | 'code' | 'name_ar' | 'name_en' | 'category' | 'unit' | 'price'>>
+  radiology_studies: Array<Pick<RadiologyStudy, 'id' | 'code' | 'name_ar' | 'name_en' | 'modality' | 'price'>>
+}
+
 export interface Diagnosis {
   id: number
   patient_id: number
@@ -313,6 +346,29 @@ export interface ClinicalNote {
   created_at: string
 }
 
+export interface EncounterHistoryData {
+  current_complaint?: string | null
+  current_illness?: {
+    pain_location?: string | null
+    spread?: string | null
+    accompanying_symptoms?: string | null
+    repetition?: string | null
+    aggravating_factors?: string | null
+    relieving_factors?: string | null
+    pain_extent?: string | null
+  } | null
+  previous_illness?: string | null
+  surgical_history?: {
+    chronic_diseases?: string | null
+    previous_surgeries?: string | null
+    previous_hospitalization?: string | null
+    vaccinations?: string | null
+  } | null
+  drug_history?: string | null
+  family_history?: string | null
+  social_history?: string | null
+}
+
 export interface Encounter {
   id: number
   encounter_number: string
@@ -335,6 +391,7 @@ export interface Encounter {
   ended_at?: string | null
   chief_complaint?: string | null
   history?: string | null
+  history_data?: EncounterHistoryData | null
   examination?: string | null
   assessment?: string | null
   plan?: string | null
@@ -847,6 +904,7 @@ export interface RadiologyOrder {
   source_message_id?: number | null
   radiology_study_id?: number | null
   study?: RadiologyStudy | null
+  images?: RadiologyImage[]
   result_received_at?: string | null
   created_at: string
 }

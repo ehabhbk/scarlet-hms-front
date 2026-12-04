@@ -349,6 +349,9 @@ export function AppointmentsPage() {
                     <td className="text-sm">
                       <p className="font-medium text-ink">{appointment.department ? nameOf(appointment.department, locale) : '—'}</p>
                       <p className="text-[11px] text-ink-muted">{appointment.doctor?.name ?? '—'}</p>
+                      <p className="text-[10px] text-ink-subtle">
+                        {t('encounters.requestedBy')}: {appointment.requested_by ?? '—'}
+                      </p>
                     </td>
                     <td>
                       <Badge tone="neutral">{t(typeLabels[appointment.type] ?? appointment.type, { defaultValue: appointment.type })}</Badge>
