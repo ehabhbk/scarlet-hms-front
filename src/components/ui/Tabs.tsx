@@ -13,14 +13,26 @@ export function Tabs({
   value,
   onChange,
   className,
+  centered = false,
+  size = 'sm',
 }: {
   items: TabItem[]
   value: string
   onChange: (id: string) => void
   className?: string
+  centered?: boolean
+  size?: 'sm' | 'lg'
 }) {
+  const large = size === 'lg'
+
   return (
-    <div className={cn('scrollbar-none flex gap-1 overflow-x-auto rounded-xl bg-surface-sunken p-1', className)}>
+    <div
+      className={cn(
+        'scrollbar-none flex gap-1 overflow-x-auto rounded-xl bg-surface-sunken p-1',
+        centered && 'justify-center',
+        className,
+      )}
+    >
       {items.map((item) => {
         const active = item.id === value
         const iconOnly = Boolean(item.icon)
@@ -32,15 +44,32 @@ export function Tabs({
             onClick={() => onChange(item.id)}
             title={item.label}
             aria-label={item.label}
+            aria-current={active ? 'page' : undefined}
             className={cn(
-              'inline-flex shrink-0 items-center gap-2 rounded-lg text-sm font-semibold transition',
-              iconOnly ? 'justify-center px-2.5 py-2' : 'px-3.5 py-2',
+              'inline-flex shrink-0 items-center rounded-lg font-semibold transition',
+              large ? 'justify-center p-1' : 'gap-2 text-sm',
+              !large && (iconOnly ? 'justify-center px-2.5 py-2' : 'px-3.5 py-2'),
               active
                 ? 'bg-surface text-ink shadow-sm'
                 : 'text-ink-muted hover:bg-surface/60 hover:text-ink',
             )}
           >
-            {item.icon ?? item.label}
+            {item.icon ? (
+              large ? (
+                <span
+                  className={cn(
+                    'flex h-11 w-11 items-center justify-center rounded-xl transition [&_svg]:h-6 [&_svg]:w-6',
+                    active ? 'bg-scarlet-50 text-scarlet-700' : 'text-ink-muted',
+                  )}
+                >
+                  {item.icon}
+                </span>
+              ) : (
+                item.icon
+              )
+            ) : (
+              item.label
+            )}
             {item.count !== undefined && !iconOnly ? (
               <span
                 className={cn(

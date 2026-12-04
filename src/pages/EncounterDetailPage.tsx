@@ -13,6 +13,7 @@ import {
   CheckCircle2,
   ClipboardList,
   Download,
+  Eye,
   FileDown,
   FileText,
   FlaskConical,
@@ -30,6 +31,7 @@ import {
   Save,
   ScanLine,
   Stethoscope,
+  Trash2,
   User,
   X,
   ZoomIn,
@@ -66,18 +68,38 @@ import { useLocale } from '@/hooks/useLocale'
 import { useAuthStore } from '@/stores/auth'
 import { usePermission, useMeta } from '@/hooks/useMeta'
 
-interface ClinicalForm {
-  chief_complaint: string
-  history: string
-  examination: string
-  assessment: string
-  plan: string
-  disposition: string
-}
-
 interface HistoryForm extends EncounterHistoryData {
   current_illness: NonNullable<EncounterHistoryData['current_illness']>
   surgical_history: NonNullable<EncounterHistoryData['surgical_history']>
+}
+
+type ExaminationKey =
+  | 'general_appearance'
+  | 'skin'
+  | 'head_neck'
+  | 'eyes'
+  | 'ent'
+  | 'chest'
+  | 'heart'
+  | 'abdomen'
+  | 'extremities'
+  | 'neurological'
+  | 'notes'
+
+type ExaminationForm = Record<ExaminationKey, string>
+
+const emptyExamination: ExaminationForm = {
+  general_appearance: '',
+  skin: '',
+  head_neck: '',
+  eyes: '',
+  ent: '',
+  chest: '',
+  heart: '',
+  abdomen: '',
+  extremities: '',
+  neurological: '',
+  notes: '',
 }
 
 interface EncounterChart {
@@ -85,15 +107,6 @@ interface EncounterChart {
   radiology_orders: RadiologyOrder[]
   prescriptions: Prescription[]
   appointments: Appointment[]
-}
-
-const emptyClinical: ClinicalForm = {
-  chief_complaint: '',
-  history: '',
-  examination: '',
-  assessment: '',
-  plan: '',
-  disposition: '',
 }
 
 const emptyHistory: HistoryForm = {
@@ -115,6 +128,7 @@ const emptyHistory: HistoryForm = {
     vaccinations: '',
   },
   drug_history: '',
+  allergies: '',
   family_history: '',
   social_history: '',
 }
@@ -205,8 +219,8 @@ export function EncounterDetailPage() {
   const canAddNote = usePermission('clinical_notes.create')
   const canCreateAppointment = usePermission('appointments.create')
 
-  const [clinical, setClinical] = useState<ClinicalForm>(emptyClinical)
   const [history, setHistory] = useState<HistoryForm>(emptyHistory)
+  const [examination, setExamination] = useState<ExaminationForm>(emptyExamination)
   const [vitalsOpen, setVitalsOpen] = useState(false)
   const [diagnosisOpen, setDiagnosisOpen] = useState(false)
   const [noteOpen, setNoteOpen] = useState(false)
@@ -221,8 +235,12 @@ export function EncounterDetailPage() {
   const [requestOpen, setRequestOpen] = useState(false)
   const [requestKind, setRequestKind] = useState<RequestKind>('service')
   const [requestSelected, setRequestSelected] = useState<number[]>([])
+  const [requestQuantities, setRequestQuantities] = useState<Record<number, string>>({})
   const [requestDoctorId, setRequestDoctorId] = useState('')
   const [requestNurseIds, setRequestNurseIds] = useState<string[]>([])
+  const [deleteTarget, setDeleteTarget] = useState<EncounterServiceItem | null>(null)
+  const [labViewOrder, setLabViewOrder] = useState<LabOrder | null>(null)
+  const [labHistoryOpen, setLabHistoryOpen] = useState(false)
 
   const [appointmentOpen, setAppointmentOpen] = useState(false)
   const [appointmentForm, setAppointmentForm] = useState({
@@ -250,21 +268,21 @@ export function EncounterDetailPage() {
 
   useEffect(() => {
     if (!encounter) return
-    setClinical({
-      chief_complaint: encounter.chief_complaint ?? '',
-      history: encounter.history ?? '',
-      examination: encounter.examination ?? '',
-      assessment: encounter.assessment ?? '',
-      plan: encounter.plan ?? '',
-      disposition: encounter.disposition ?? '',
-    })
     const data = encounter.history_data
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setHistory({
       ...emptyHistory,
       ...(data ?? {}),
       current_illness: { ...emptyHistory.current_illness, ...(data?.current_illness ?? {}) },
       surgical_history: { ...emptyHistory.surgical_history, ...(data?.surgical_history ?? {}) },
     })
+    const exam = encounter.examination_data ?? {}
+    setExamination({
+      ...emptyExamination,
+      ...Object.fromEntries(
+        Object.entries(exam).map(([key, value]) => [key, value ?? '']),
+      ),
+    } as ExaminationForm)
   }, [encounter])
 
   const branchId = Number(user?.branch_id ?? 0) || undefined
@@ -305,7 +323,9 @@ export function EncounterDetailPage() {
   const { data: services } = useQuery({
     queryKey: ['encounters', 'services', encounterId],
     queryFn: async () => {
-      const { data } = await api.get<ApiEnvelope<EncounterServiceItem[]>>(`/encounters/${encounterId}/services`)
+      const { data } = await api.get<ApiEnvelope<EncounterServiceItem[]>>(`/encounters/${encounterId}/services`, {
+        params: { current: 1 },
+      })
       return data.data
     },
     enabled: Boolean(encounterId),
@@ -345,17 +365,6 @@ export function EncounterDetailPage() {
     void queryClient.invalidateQueries({ queryKey: ['reception', 'visits'] })
   }
 
-  const saveMutation = useMutation({
-    mutationFn: async () => {
-      await api.patch(`/encounters/${encounterId}`, clinical)
-    },
-    onSuccess: () => {
-      toast.success(t('encounters.saved'))
-      invalidate()
-    },
-    onError: (error) => toast.error(parseApiError(error).message || t('errors.generic')),
-  })
-
   const historyMutation = useMutation({
     mutationFn: async () => {
       await api.patch(`/encounters/${encounterId}`, { history_data: history })
@@ -363,6 +372,32 @@ export function EncounterDetailPage() {
     onSuccess: () => {
       toast.success(t('encounters.historySaved'))
       invalidate()
+    },
+    onError: (error) => toast.error(parseApiError(error).message || t('errors.generic')),
+  })
+
+  const examinationMutation = useMutation({
+    mutationFn: async () => {
+      await api.patch(`/encounters/${encounterId}`, { examination_data: examination })
+    },
+    onSuccess: () => {
+      toast.success(t('encounters.examinationSaved'))
+      invalidate()
+    },
+    onError: (error) => toast.error(parseApiError(error).message || t('errors.generic')),
+  })
+
+  const deleteRequestMutation = useMutation({
+    mutationFn: async (item: EncounterServiceItem) => {
+      await api.delete(`/encounters/${encounterId}/services/${item.id}`)
+      return item
+    },
+    onSuccess: () => {
+      toast.success(t('encounters.requestDeleted'))
+      setDeleteTarget(null)
+      void queryClient.invalidateQueries({ queryKey: ['encounters', 'services', encounterId] })
+      void queryClient.invalidateQueries({ queryKey: ['encounters', 'chart', encounterId] })
+      void queryClient.invalidateQueries({ queryKey: ['reception', 'visits'] })
     },
     onError: (error) => toast.error(parseApiError(error).message || t('errors.generic')),
   })
@@ -465,6 +500,7 @@ export function EncounterDetailPage() {
         items: requestSelected.map((id) => ({
           type: requestKind,
           id,
+          quantity: Math.max(1, Number(requestQuantities[id] ?? 1) || 1),
           doctor_id: requestDoctorId ? Number(requestDoctorId) : null,
           nurse_ids: requestNurseIds.map(Number),
         })),
@@ -474,6 +510,7 @@ export function EncounterDetailPage() {
       toast.success(t('encounters.serviceRequested'))
       setRequestOpen(false)
       setRequestSelected([])
+      setRequestQuantities({})
       setRequestNurseIds([])
       void queryClient.invalidateQueries({ queryKey: ['encounters', 'services', encounterId] })
       void queryClient.invalidateQueries({ queryKey: ['encounters', 'chart', encounterId] })
@@ -518,6 +555,7 @@ export function EncounterDetailPage() {
   const openRequest = (kind: RequestKind) => {
     setRequestKind(kind)
     setRequestSelected([])
+    setRequestQuantities({})
     setRequestNurseIds(encounter?.nurse_id ? [String(encounter.nurse_id)] : [])
     setRequestDoctorId(encounter?.doctor_id ? String(encounter.doctor_id) : user?.id ? String(user.id) : '')
     setRequestOpen(true)
@@ -594,13 +632,17 @@ export function EncounterDetailPage() {
     return locale === 'ar' ? labels[flag]?.ar ?? flag : labels[flag]?.en ?? flag
   }
 
-  const clinicalFields: Array<{ key: keyof ClinicalForm; label: string; rows: number }> = [
-    { key: 'chief_complaint', label: t('encounters.chiefComplaint'), rows: 2 },
-    { key: 'history', label: t('encounters.history'), rows: 3 },
-    { key: 'examination', label: t('encounters.examination'), rows: 3 },
-    { key: 'assessment', label: t('encounters.assessment'), rows: 3 },
-    { key: 'plan', label: t('encounters.plan'), rows: 3 },
-    { key: 'disposition', label: t('encounters.disposition'), rows: 2 },
+  const examinationFields: Array<{ key: ExaminationKey; label: string }> = [
+    { key: 'general_appearance', label: t('encounters.examGeneral') },
+    { key: 'skin', label: t('encounters.examSkin') },
+    { key: 'head_neck', label: t('encounters.examHeadNeck') },
+    { key: 'eyes', label: t('encounters.examEyes') },
+    { key: 'ent', label: t('encounters.examEnt') },
+    { key: 'chest', label: t('encounters.examChest') },
+    { key: 'heart', label: t('encounters.examHeart') },
+    { key: 'abdomen', label: t('encounters.examAbdomen') },
+    { key: 'extremities', label: t('encounters.examExtremities') },
+    { key: 'neurological', label: t('encounters.examNeurological') },
   ]
 
   const currentIllnessFields: Array<{ key: keyof NonNullable<EncounterHistoryData['current_illness']>; label: string }> = [
@@ -658,8 +700,20 @@ export function EncounterDetailPage() {
                   </p>
                 </div>
                 <div className="flex items-center gap-2 text-[11px] text-ink-muted">
+                  {item.quantity && item.quantity > 1 ? <Badge tone="neutral">×{item.quantity}</Badge> : null}
                   <span>{item.price}</span>
                   <Badge tone={item.is_paid ? 'success' : 'neutral'}>{item.is_paid ? t('clinic.paid') : t('clinic.unpaid')}</Badge>
+                  {!locked && item.requested_by === user?.id && Number(item.paid_amount ?? 0) <= 0.009 ? (
+                    <button
+                      type="button"
+                      title={t('encounters.deleteRequest')}
+                      aria-label={t('encounters.deleteRequest')}
+                      onClick={() => setDeleteTarget(item)}
+                      className="rounded-lg p-1 text-ink-subtle transition hover:bg-danger-50 hover:text-danger-600"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  ) : null}
                 </div>
               </div>
               <div className="mt-2 flex flex-wrap items-center gap-3 text-[11px] text-ink-muted">
@@ -770,28 +824,31 @@ export function EncounterDetailPage() {
         </div>
       ) : null}
 
-      <div className="mb-5 flex flex-wrap items-center gap-2">
-        <StatusBadge status={signed ? 'signed' : encounter.status} />
-        <Badge tone="neutral">{encounter.type}</Badge>
-        <Badge tone="scarlet">{encounter.encounter_number}</Badge>
-        {encounter.department ? <Badge tone="info">{nameOf(encounter.department, locale)}</Badge> : null}
-        {encounter.doctor ? <Badge tone="neutral">{encounter.doctor.name}</Badge> : null}
+      <div className="mb-5 space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <StatusBadge status={signed ? 'signed' : encounter.status} />
+          <Badge tone="neutral">{encounter.type}</Badge>
+          <Badge tone="scarlet">{encounter.encounter_number}</Badge>
+          {encounter.department ? <Badge tone="info">{nameOf(encounter.department, locale)}</Badge> : null}
+          {encounter.doctor ? <Badge tone="neutral">{encounter.doctor.name}</Badge> : null}
+        </div>
         <Tabs
-          className="ms-auto"
+          centered
+          size="lg"
           value={tab}
           onChange={setTab}
           items={[
-            { id: 'patient', label: t('encounters.tabPatientVisits'), icon: <User className="h-4 w-4" /> },
-            { id: 'history', label: t('encounters.tabHistory'), icon: <HistoryIcon className="h-4 w-4" /> },
-            { id: 'clinical', label: t('encounters.tabClinicalExam'), icon: <Stethoscope className="h-4 w-4" /> },
-            { id: 'vitals', label: t('encounters.vitalSigns'), icon: <Activity className="h-4 w-4" /> },
-            { id: 'diagnoses', label: t('encounters.diagnoses'), icon: <FileText className="h-4 w-4" /> },
-            { id: 'lab', label: t('encounters.tabLab'), icon: <FlaskConical className="h-4 w-4" /> },
-            { id: 'services', label: t('encounters.tabServices'), icon: <Receipt className="h-4 w-4" /> },
-            { id: 'radiology', label: t('encounters.tabRadiology'), icon: <ScanLine className="h-4 w-4" /> },
-            { id: 'treatments', label: t('encounters.tabTreatments'), icon: <Pill className="h-4 w-4" /> },
-            { id: 'appointments', label: t('encounters.tabAppointments'), icon: <CalendarDays className="h-4 w-4" /> },
-            { id: 'notes', label: t('encounters.notes'), icon: <ClipboardList className="h-4 w-4" /> },
+            { id: 'patient', label: t('encounters.tabPatientVisits'), icon: <User className="h-6 w-6" /> },
+            { id: 'history', label: t('encounters.tabHistory'), icon: <HistoryIcon className="h-6 w-6" /> },
+            { id: 'vitals', label: t('encounters.vitalSigns'), icon: <Activity className="h-6 w-6" /> },
+            { id: 'clinical', label: t('encounters.tabClinicalExam'), icon: <Stethoscope className="h-6 w-6" /> },
+            { id: 'diagnoses', label: t('encounters.diagnoses'), icon: <FileText className="h-6 w-6" /> },
+            { id: 'lab', label: t('encounters.tabLab'), icon: <FlaskConical className="h-6 w-6" /> },
+            { id: 'services', label: t('encounters.tabServices'), icon: <Receipt className="h-6 w-6" /> },
+            { id: 'radiology', label: t('encounters.tabRadiology'), icon: <ScanLine className="h-6 w-6" /> },
+            { id: 'treatments', label: t('encounters.tabTreatments'), icon: <Pill className="h-6 w-6" /> },
+            { id: 'appointments', label: t('encounters.tabAppointments'), icon: <CalendarDays className="h-6 w-6" /> },
+            { id: 'notes', label: t('encounters.notes'), icon: <ClipboardList className="h-6 w-6" /> },
           ]}
         />
       </div>
@@ -984,13 +1041,14 @@ export function EncounterDetailPage() {
                   <Textarea rows={2} value={history.previous_illness ?? ''} disabled={!canUpdate} onChange={(event) => setHistory({ ...history, previous_illness: event.target.value })} />
                 )}
               </Field>
-              <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="mt-3 grid gap-3 sm:grid-cols-2">
                 {surgicalFields.map((field) => (
                   <Field key={field.key} label={field.label}>
                     {locked ? (
-                      <div className="min-h-[2.5rem] rounded-xl border border-line bg-surface-muted/60 px-3 py-2 text-sm text-ink">{history.surgical_history[field.key] || '—'}</div>
+                      <div className="min-h-[4.5rem] whitespace-pre-wrap rounded-xl border border-line bg-surface-muted/60 px-3.5 py-2.5 text-sm leading-relaxed text-ink">{history.surgical_history[field.key] || '—'}</div>
                     ) : (
-                      <Input
+                      <Textarea
+                        rows={3}
                         value={history.surgical_history[field.key] ?? ''}
                         disabled={!canUpdate}
                         onChange={(event) => setHistory({
@@ -1002,13 +1060,22 @@ export function EncounterDetailPage() {
                   </Field>
                 ))}
               </div>
-              <Field label={t('encounters.drugHistory')} className="mt-3">
-                {locked ? (
-                  <div className="min-h-[2.75rem] whitespace-pre-wrap rounded-xl border border-line bg-surface-muted/60 px-3.5 py-2.5 text-sm text-ink">{history.drug_history || '—'}</div>
-                ) : (
-                  <Textarea rows={2} value={history.drug_history ?? ''} disabled={!canUpdate} onChange={(event) => setHistory({ ...history, drug_history: event.target.value })} />
-                )}
-              </Field>
+              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                <Field label={t('encounters.drugHistory')}>
+                  {locked ? (
+                    <div className="min-h-[4.5rem] whitespace-pre-wrap rounded-xl border border-line bg-surface-muted/60 px-3.5 py-2.5 text-sm leading-relaxed text-ink">{history.drug_history || '—'}</div>
+                  ) : (
+                    <Textarea rows={3} value={history.drug_history ?? ''} disabled={!canUpdate} onChange={(event) => setHistory({ ...history, drug_history: event.target.value })} />
+                  )}
+                </Field>
+                <Field label={t('encounters.historyAllergies')}>
+                  {locked ? (
+                    <div className="min-h-[4.5rem] whitespace-pre-wrap rounded-xl border border-line bg-surface-muted/60 px-3.5 py-2.5 text-sm leading-relaxed text-ink">{history.allergies || '—'}</div>
+                  ) : (
+                    <Textarea rows={3} value={history.allergies ?? ''} disabled={!canUpdate} onChange={(event) => setHistory({ ...history, allergies: event.target.value })} />
+                  )}
+                </Field>
+              </div>
             </section>
 
             <section>
@@ -1035,78 +1102,82 @@ export function EncounterDetailPage() {
       ) : null}
 
       {tab === 'clinical' ? (
-        <div className="grid gap-4 xl:grid-cols-3">
-          <div className="card xl:col-span-2">
-            <div className="flex items-center justify-between gap-2 border-b border-line px-5 py-4">
-              <div className="flex items-center gap-2">
-                <Stethoscope className="h-4 w-4 text-scarlet-700" />
-                <h2 className="text-sm font-bold text-ink">{t('encounters.tabClinicalExam')}</h2>
+        <div className="card">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-4">
+            <div className="flex items-center gap-2">
+              <Stethoscope className="h-4 w-4 text-scarlet-700" />
+              <div>
+                <h2 className="text-sm font-bold text-ink">{t('encounters.examinationTitle')}</h2>
+                <p className="mt-0.5 text-[11px] text-ink-muted">{t('encounters.examinationHint')}</p>
               </div>
-              {!locked && canUpdate ? (
-                <Button size="sm" loading={saveMutation.isPending} onClick={() => saveMutation.mutate()}>
-                  <Save className="h-3.5 w-3.5" />
-                  {t('encounters.saveEncounter')}
-                </Button>
-              ) : null}
             </div>
-            <div className="space-y-4 p-5">
-              {clinicalFields.map((field) => (
-                <Field key={field.key} label={field.label}>
-                  {locked ? (
-                    <div className="min-h-[2.75rem] whitespace-pre-wrap rounded-xl border border-line bg-surface-muted/60 px-3.5 py-2.5 text-sm leading-relaxed text-ink">
-                      {clinical[field.key] || '—'}
-                    </div>
-                  ) : (
-                    <Textarea
-                      rows={field.rows}
-                      value={clinical[field.key]}
-                      onChange={(event) => setClinical({ ...clinical, [field.key]: event.target.value })}
-                      disabled={!canUpdate}
-                    />
-                  )}
-                </Field>
-              ))}
-            </div>
+            {!locked && canUpdate ? (
+              <Button size="sm" loading={examinationMutation.isPending} onClick={() => examinationMutation.mutate()}>
+                <Save className="h-3.5 w-3.5" />
+                {t('encounters.saveExamination')}
+              </Button>
+            ) : null}
           </div>
 
-          <div className="space-y-4">
-            <div className="card">
-              <div className="flex items-center justify-between border-b border-line px-5 py-4">
-                <h2 className="text-sm font-bold text-ink">{t('encounters.diagnoses')}</h2>
-                {!locked && canAddDiagnosis ? (
-                  <Button size="sm" variant="secondary" onClick={() => setDiagnosisOpen(true)}>
-                    <Plus className="h-3.5 w-3.5" />
-                    {t('encounters.addDiagnosis')}
-                  </Button>
-                ) : null}
-              </div>
-              {diagnoses.length ? (
-                <div className="divide-y divide-line">
-                  {diagnoses.map((diagnosis) => (
-                    <div key={diagnosis.id} className="px-5 py-3">
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <p className="text-sm font-semibold text-ink">
-                            {locale === 'ar' ? diagnosis.name_ar : diagnosis.name_en || diagnosis.name_ar}
-                          </p>
-                          <p className="mt-0.5 text-[10px] text-ink-subtle">
-                            {diagnosis.icd10_code ?? '—'} · {diagnosis.diagnosed_by ?? ''}
-                          </p>
-                        </div>
-                        <div className="flex flex-col items-end gap-1">
-                          <Badge tone={diagnosis.type === 'primary' ? 'scarlet' : 'neutral'}>{t(`encounters.${diagnosis.type}`)}</Badge>
-                          <Badge tone={diagnosis.certainty === 'confirmed' ? 'success' : diagnosis.certainty === 'rule_out' ? 'neutral' : 'warning'}>
-                            {t(`encounters.${diagnosis.certainty === 'rule_out' ? 'ruleOut' : diagnosis.certainty}`)}
-                          </Badge>
-                        </div>
+          <div className="space-y-5 p-5">
+            <section>
+              <h3 className="mb-3 text-xs font-bold uppercase tracking-wide text-ink-subtle">{t('encounters.examSectionGeneral')}</h3>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {examinationFields.slice(0, 2).map((field) => (
+                  <Field key={field.key} label={field.label}>
+                    {locked ? (
+                      <div className="min-h-[4.5rem] whitespace-pre-wrap rounded-xl border border-line bg-surface-muted/60 px-3.5 py-2.5 text-sm leading-relaxed text-ink">
+                        {examination[field.key] || '—'}
                       </div>
-                    </div>
-                  ))}
+                    ) : (
+                      <Textarea
+                        rows={3}
+                        value={examination[field.key]}
+                        disabled={!canUpdate}
+                        onChange={(event) => setExamination({ ...examination, [field.key]: event.target.value })}
+                      />
+                    )}
+                  </Field>
+                ))}
+              </div>
+            </section>
+
+            <section>
+              <h3 className="mb-3 text-xs font-bold uppercase tracking-wide text-ink-subtle">{t('encounters.examSectionSystems')}</h3>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {examinationFields.slice(2).map((field) => (
+                  <Field key={field.key} label={field.label}>
+                    {locked ? (
+                      <div className="min-h-[4.5rem] whitespace-pre-wrap rounded-xl border border-line bg-surface-muted/60 px-3.5 py-2.5 text-sm leading-relaxed text-ink">
+                        {examination[field.key] || '—'}
+                      </div>
+                    ) : (
+                      <Textarea
+                        rows={3}
+                        value={examination[field.key]}
+                        disabled={!canUpdate}
+                        onChange={(event) => setExamination({ ...examination, [field.key]: event.target.value })}
+                      />
+                    )}
+                  </Field>
+                ))}
+              </div>
+            </section>
+
+            <Field label={t('encounters.examNotes')}>
+              {locked ? (
+                <div className="min-h-[4.5rem] whitespace-pre-wrap rounded-xl border border-line bg-surface-muted/60 px-3.5 py-2.5 text-sm leading-relaxed text-ink">
+                  {examination.notes || '—'}
                 </div>
               ) : (
-                <EmptyState icon={FileText} title={t('encounters.noDiagnoses')} className="py-6" />
+                <Textarea
+                  rows={3}
+                  value={examination.notes}
+                  disabled={!canUpdate}
+                  onChange={(event) => setExamination({ ...examination, notes: event.target.value })}
+                />
               )}
-            </div>
+            </Field>
           </div>
         </div>
       ) : null}
@@ -1284,9 +1355,19 @@ export function EncounterDetailPage() {
               <div className="divide-y divide-line">
                 {labOrders.map((order) => (
                   <div key={order.id} className="px-5 py-4">
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <p className="text-sm font-bold text-ink">{order.order_number}</p>
-                      <Badge tone={order.status === 'completed' ? 'success' : order.status === 'cancelled' ? 'neutral' : 'warning'}>{order.status}</Badge>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Button size="sm" variant="ghost" onClick={() => setLabViewOrder(order)}>
+                          <Eye className="h-3.5 w-3.5" />
+                          {t('encounters.fullResult')}
+                        </Button>
+                        <Button size="sm" variant="ghost" onClick={() => setLabHistoryOpen(true)}>
+                          <HistoryIcon className="h-3.5 w-3.5" />
+                          {t('encounters.previousResults')}
+                        </Button>
+                        <Badge tone={order.status === 'completed' ? 'success' : order.status === 'cancelled' ? 'neutral' : 'warning'}>{order.status}</Badge>
+                      </div>
                     </div>
                     <p className="mt-0.5 text-[11px] text-ink-muted">{order.doctor?.name ?? '—'} · {order.ordered_at ? formatDateTime(order.ordered_at, locale) : ''}</p>
                     {order.items?.length ? (
@@ -1729,7 +1810,23 @@ export function EncounterDetailPage() {
                       <span className="font-semibold text-ink">{locale === 'ar' ? item.name_ar : item.name_en || item.name_ar}</span>
                       {item.code ? <span className="text-ink-subtle">{item.code}</span> : null}
                     </span>
-                    <span className="font-semibold text-ink">{item.price}</span>
+                    <span className="flex items-center gap-2">
+                      {requestSelected.includes(item.id) ? (
+                        <span className="flex items-center gap-1">
+                          <span className="text-[10px] text-ink-subtle">{t('encounters.quantity')}</span>
+                          <input
+                            type="number"
+                            min={1}
+                            max={50}
+                            value={requestQuantities[item.id] ?? '1'}
+                            onChange={(event) => setRequestQuantities((current) => ({ ...current, [item.id]: event.target.value }))}
+                            onClick={(event) => event.stopPropagation()}
+                            className="h-7 w-16 rounded-lg border border-line-strong bg-surface px-2 py-0.5 text-xs text-ink focus:border-scarlet-500 focus:outline-none focus:ring-2 focus:ring-scarlet-500/20"
+                          />
+                        </span>
+                      ) : null}
+                      <span className="font-semibold text-ink">{item.price}</span>
+                    </span>
                   </label>
                 ))
               ) : (
@@ -1947,6 +2044,150 @@ export function EncounterDetailPage() {
           )}
         </div>
       </Modal>
+
+      <Modal
+        open={Boolean(labViewOrder)}
+        onClose={() => setLabViewOrder(null)}
+        title={t('encounters.fullResultTitle')}
+        description={labViewOrder ? `${labViewOrder.order_number} · ${labViewOrder.ordered_at ? formatDateTime(labViewOrder.ordered_at, locale) : ''}` : undefined}
+        size="2xl"
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setLabViewOrder(null)}>{t('encounters.callClose')}</Button>
+            <Button onClick={() => window.print()}>
+              <Printer className="h-4 w-4" />
+              {t('common.print')}
+            </Button>
+          </>
+        }
+      >
+        {labViewOrder ? (
+          <div className="space-y-4">
+            <div className="rounded-xl border border-line bg-surface-muted/40 px-4 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-[10px] font-semibold text-ink-subtle">{t('encounters.patient')}</p>
+                  <p className="text-sm font-bold text-ink">{patient ? patientDisplayName(patient, locale) : '—'}</p>
+                  <p className="text-[11px] text-ink-muted">{patient?.mrn ?? '—'}</p>
+                </div>
+                <div className="text-end">
+                  <p className="text-[10px] font-semibold text-ink-subtle">{t('encounters.encounterNumber')}</p>
+                  <p className="text-sm font-bold text-ink">{labViewOrder.order_number}</p>
+                  <p className="text-[11px] text-ink-muted">{labViewOrder.doctor?.name ?? '—'}</p>
+                </div>
+              </div>
+            </div>
+
+            <div className="overflow-hidden rounded-xl border border-line">
+              <table className="w-full text-xs">
+                <thead className="bg-surface-muted text-[10px] text-ink-subtle">
+                  <tr>
+                    <th className="px-3 py-2 text-start font-semibold">{t('encounters.tabLab')}</th>
+                    <th className="px-3 py-2 text-start font-semibold">{t('encounters.resultValue')}</th>
+                    <th className="px-3 py-2 text-start font-semibold">{t('encounters.referenceRange')}</th>
+                    <th className="px-3 py-2 text-start font-semibold">{t('encounters.flag')}</th>
+                    <th className="px-3 py-2 text-start font-semibold">{t('encounters.approvedBy')}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line">
+                  {(labViewOrder.items ?? []).flatMap((item) => {
+                    const values = item.values?.length
+                      ? item.values.map((value) => ({
+                          key: `${item.id}-${value.id}`,
+                          name: locale === 'ar'
+                            ? value.parameter?.name_ar ?? item.test?.name_ar ?? '—'
+                            : value.parameter?.name_en || value.parameter?.name_ar || item.test?.name_en || item.test?.name_ar || '—',
+                          value: value.value ?? item.result_value ?? '—',
+                          unit: value.parameter?.unit ?? item.result_unit ?? item.test?.unit ?? '',
+                          range: value.parameter?.reference_range ?? item.test?.reference_range ?? '—',
+                          flag: value.flag ?? item.flag,
+                          approved: item.approved_by_user?.name ?? '—',
+                        }))
+                      : [{
+                          key: String(item.id),
+                          name: locale === 'ar' ? item.test?.name_ar ?? '—' : item.test?.name_en || item.test?.name_ar || '—',
+                          value: item.result_value ?? '—',
+                          unit: item.result_unit ?? item.test?.unit ?? '',
+                          range: item.test?.reference_range ?? '—',
+                          flag: item.flag,
+                          approved: item.approved_by_user?.name ?? '—',
+                        }]
+                    return values
+                  }).map((row) => (
+                    <tr key={row.key}>
+                      <td className="px-3 py-2 font-semibold text-ink">{row.name}</td>
+                      <td className="px-3 py-2 text-ink-muted">{row.value} {row.unit}</td>
+                      <td className="px-3 py-2 text-ink-muted">{row.range}</td>
+                      <td className="px-3 py-2">
+                        {row.flag ? <Badge tone={row.flag === 'normal' ? 'success' : 'warning'}>{row.flag}</Badge> : '—'}
+                      </td>
+                      <td className="px-3 py-2 text-ink-muted">{row.approved}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {labViewOrder.status !== 'completed' ? (
+              <p className="rounded-xl border border-warning-100 bg-warning-50 px-4 py-2.5 text-xs font-semibold text-warning-700">
+                {t('encounters.resultNotApproved')}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+      </Modal>
+
+      <Modal
+        open={labHistoryOpen}
+        onClose={() => setLabHistoryOpen(false)}
+        title={t('encounters.previousResultsTitle')}
+        size="2xl"
+        footer={<Button variant="outline" onClick={() => setLabHistoryOpen(false)}>{t('encounters.callClose')}</Button>}
+      >
+        {labOrders.length ? (
+          <div className="space-y-3">
+            {labOrders.map((order) => (
+              <button
+                key={order.id}
+                type="button"
+                onClick={() => {
+                  setLabHistoryOpen(false)
+                  setLabViewOrder(order)
+                }}
+                className="w-full rounded-xl border border-line bg-surface p-3 text-start transition hover:border-scarlet-300"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-sm font-bold text-ink">{order.order_number}</p>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] text-ink-muted">{order.ordered_at ? formatDateTime(order.ordered_at, locale) : '—'}</span>
+                    <Badge tone={order.status === 'completed' ? 'success' : 'warning'}>{order.status}</Badge>
+                  </div>
+                </div>
+                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  {(order.items ?? []).map((item) => (
+                    <Badge key={item.id} tone="neutral">
+                      {locale === 'ar' ? item.test?.name_ar : item.test?.name_en || item.test?.name_ar}
+                      {item.result_value ? `: ${item.result_value}` : ''}
+                    </Badge>
+                  ))}
+                </div>
+              </button>
+            ))}
+          </div>
+        ) : (
+          <EmptyState icon={FlaskConical} title={t('encounters.noPreviousResults')} />
+        )}
+      </Modal>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={() => { if (deleteTarget) deleteRequestMutation.mutate(deleteTarget) }}
+        title={t('encounters.deleteRequestConfirmTitle')}
+        description={t('encounters.deleteRequestConfirm')}
+        confirmLabel={t('encounters.deleteRequest')}
+        loading={deleteRequestMutation.isPending}
+        tone="danger"
+      />
 
       <ConfirmDialog
         open={signOpen}

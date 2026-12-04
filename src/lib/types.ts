@@ -302,9 +302,11 @@ export interface EncounterServiceItem {
   name_ar: string
   name_en?: string | null
   price: number
+  quantity?: number
   net_price?: number
   patient_amount?: number
   paid_amount?: number
+  requested_by?: number | null
   doctor_id?: number | null
   doctor_name?: string | null
   nurse_id?: number | null
@@ -365,6 +367,7 @@ export interface EncounterHistoryData {
     vaccinations?: string | null
   } | null
   drug_history?: string | null
+  allergies?: string | null
   family_history?: string | null
   social_history?: string | null
 }
@@ -393,6 +396,7 @@ export interface Encounter {
   history?: string | null
   history_data?: EncounterHistoryData | null
   examination?: string | null
+  examination_data?: Record<string, string | null> | null
   assessment?: string | null
   plan?: string | null
   disposition?: string | null
@@ -1189,7 +1193,7 @@ export interface ReceptionShift {
   opening_balance: number
 }
 
-export interface ReceptionShiftBrief extends ReceptionShift {}
+export type ReceptionShiftBrief = ReceptionShift
 
 export interface ReceptionStaffMember {
   id: number
