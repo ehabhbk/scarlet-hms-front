@@ -116,8 +116,11 @@ export function SampleCollectionWorkspace({ onNewOrder }: { onNewOrder?: () => v
   const canManage = usePermission('laboratory.manage')
   const canCollect = canManage && canCollectSamples(useCurrentUser())
   const queryClient = useQueryClient()
+  const todayStr = () => new Date().toISOString().slice(0,10)
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState<CollectionFilter>('all')
+  const [dateFrom, setDateFrom] = useState(todayStr())
+  const [dateTo, setDateTo] = useState(todayStr())
   const [selectedOrderId, setSelectedOrderId] = useState<number | null>(null)
 
   const worklistQuery = useQuery({
@@ -173,6 +176,9 @@ export function SampleCollectionWorkspace({ onNewOrder }: { onNewOrder?: () => v
 
     return orders.filter((order) => {
       if (filter !== 'all' && order.collection_status !== filter) return false
+      const day = String(order.ordered_at ?? (order as any).created_at ?? '').slice(0,10)
+      if (dateFrom && day && day < dateFrom) return false
+      if (dateTo && day && day > dateTo) return false
       if (!needle) return true
 
       const haystack = [
@@ -185,7 +191,7 @@ export function SampleCollectionWorkspace({ onNewOrder }: { onNewOrder?: () => v
 
       return haystack.includes(needle)
     })
-  }, [orders, search, filter, locale])
+  }, [orders, search, filter, locale, dateFrom, dateTo])
 
   const printBarcode = (order: LabCollectionOrder) => {
     const value = sampleNumber(order)
@@ -296,11 +302,14 @@ ${labels}
             <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-subtle" />
             <Input
               className="ps-9"
-              placeholder="بحث بالاسم أو رقم الملف أو العينة أو الفحص..."
+              placeholder="بحث بالاسم / MRN / رقم العينة..."
               value={search}
               onChange={(event) => setSearch(event.target.value)}
             />
           </div>
+          <input type="date" value={dateFrom} onChange={(e)=>setDateFrom(e.target.value)} className="h-10 rounded-xl border border-line bg-surface px-3 text-sm text-ink outline-none focus:border-scarlet-400" />
+          <input type="date" value={dateTo} onChange={(e)=>setDateTo(e.target.value)} className="h-10 rounded-xl border border-line bg-surface px-3 text-sm text-ink outline-none focus:border-scarlet-400" />
+          <button type="button" onClick={()=>{const t=todayStr(); setDateFrom(t); setDateTo(t);}} className="h-10 rounded-xl border border-line bg-surface px-3 text-sm font-semibold text-ink-muted hover:bg-surface-muted">عينات اليوم</button>
           <div className="flex gap-1 rounded-xl border border-line bg-surface-muted/40 p-1">
             {([
               { value: 'all', label: `الكل (${totals.all})` },

@@ -675,7 +675,7 @@ export function ReceptionPage() {
       }
     }
 
-    const dueList = [...dues.values()]
+    const dueList = [...dues.values()].filter((entry) => entry.amount > 0)
     return {
       patients,
       patientCount: patients.length,
@@ -777,6 +777,13 @@ export function ReceptionPage() {
     void queryClient.invalidateQueries({ queryKey: ['journal-entries'] })
     void queryClient.invalidateQueries({ queryKey: ['chart-of-accounts'] })
     void queryClient.invalidateQueries({ queryKey: ['insurance-claims'] })
+    // A paid reception request/test becomes visible on the laboratory and
+    // radiology worklists immediately; refresh those caches so a study that was
+    // just requested from the clinic and paid here never looks "missing".
+    void queryClient.invalidateQueries({ queryKey: ['radiology-worklist'] })
+    void queryClient.invalidateQueries({ queryKey: ['lab-worklist'] })
+    void queryClient.invalidateQueries({ queryKey: ['lab-collection-worklist'] })
+    void queryClient.invalidateQueries({ queryKey: ['encounters'] })
   }
 
   const resetAddDraft = () => {

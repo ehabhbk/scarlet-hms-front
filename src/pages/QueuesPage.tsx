@@ -160,14 +160,12 @@ export function QueuesPage() {
   }, [meta, form.branch_id])
 
   const activeTickets = data?.tickets ?? []
-  const waiting = activeTickets.filter((ticket) => ticket.status === 'waiting')
-  const called = activeTickets.filter((ticket) => ticket.status === 'called')
+  const waiting = activeTickets.filter((ticket) => ticket.status === 'waiting' || ticket.status === 'called')
   const inProgress = activeTickets.filter((ticket) => ticket.status === 'in_progress')
   const finished = activeTickets.filter((ticket) => ['completed', 'skipped', 'no_show'].includes(ticket.status))
 
   const columns = [
-    { key: 'waiting', label: t('queues.waiting'), tickets: waiting, tone: 'border-t-amber-400', count: data?.counts?.waiting ?? 0 },
-    { key: 'called', label: t('queues.called'), tickets: called, tone: 'border-t-orange-500', count: data?.counts?.called ?? 0 },
+    { key: 'waiting', label: t('queues.waiting'), tickets: waiting, tone: 'border-t-amber-400', count: (data?.counts?.waiting ?? 0) + (data?.counts?.called ?? 0) },
     { key: 'in_progress', label: t('queues.inProgress'), tickets: inProgress, tone: 'border-t-emerald-500', count: data?.counts?.in_progress ?? 0 },
   ]
 
@@ -273,7 +271,7 @@ export function QueuesPage() {
           {t('common.loading')}
         </div>
       ) : (
-        <div className="grid gap-4 lg:grid-cols-3">
+        <div className="grid gap-4 lg:grid-cols-2">
           {columns.map((column) => (
             <div key={column.key} className={cn('card border-t-4', column.tone)}>
               <div className="flex items-center justify-between border-b border-line px-4 py-3">

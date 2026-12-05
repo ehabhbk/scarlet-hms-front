@@ -192,7 +192,7 @@ function escapeHtml(value: unknown): string {
 type FetchInput = { id: number; deviceId?: number }
 type ReportInput = { id: number; report: string }
 
-export function RadiologyResultsWorkspace() {
+export function RadiologyResultsWorkspace({ mode = 'all' }: { mode?: 'all' | 'radiology' | 'ultrasound' }) {
   const { t } = useTranslation()
   const tr: Translate = (key, options) =>
     options ? String(t(key, { defaultValue: key, ...options })) : String(t(key, { defaultValue: key }))
@@ -200,8 +200,11 @@ export function RadiologyResultsWorkspace() {
   const queryClient = useQueryClient()
   const canManage = useAnyPermission(['radiology.manage', 'settings.manage'])
 
+  const todayStr = () => new Date().toISOString().slice(0,10)
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
+  const [dateFrom, setDateFrom] = useState(todayStr())
+  const [dateTo, setDateTo] = useState(todayStr())
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [draft, setDraft] = useState('')
   const [messagesOpen, setMessagesOpen] = useState(false)
@@ -223,6 +226,10 @@ export function RadiologyResultsWorkspace() {
       const { data } = await api.get<ApiEnvelope<RadiologyWorklistOrder[]>>('/radiology-worklist')
       return data.data
     },
+    // New orders arrive from the clinic/reception while this screen is open, so
+    // keep the tracking list fresh without requiring a manual refresh.
+    refetchInterval: 15000,
+    refetchOnWindowFocus: true,
   })
 
   const deviceDataQuery = useQuery({
@@ -234,7 +241,15 @@ export function RadiologyResultsWorkspace() {
     },
   })
 
-  const orders = worklistQuery.data ?? []
+  const orders = useMemo(() => {
+    const all = worklistQuery.data ?? []
+    if (mode === 'all') return all
+    return all.filter((order) => {
+      const m = String(order.modality ?? order.study?.modality ?? '').toUpperCase()
+      const isUS = m === 'US' || m.includes('ULTRASOUND') || m.includes('SONO')
+      return mode === 'ultrasound' ? isUS : !isUS
+    })
+  }, [worklistQuery.data, mode])
   const selectedOrder = orders.find((order) => order.id === selectedId) ?? null
   const deviceData = deviceDataQuery.data ?? null
   const devices: (RadiologyDevice & { mapped_reason?: string })[] = deviceData?.devices ?? []
@@ -376,6 +391,10 @@ export function RadiologyResultsWorkspace() {
           || (filter === 'printed' && order.result_status === 'printed')
 
       if (!statusMatch) return false
+
+      const day = (order.ordered_at || order.created_at || '').slice(0, 10)
+      if (dateFrom && day && day < dateFrom) return false
+      if (dateTo && day && day > dateTo) return false
       if (!term) return true
 
       return [
@@ -387,7 +406,7 @@ export function RadiologyResultsWorkspace() {
         order.modality,
       ].some((value) => String(value ?? '').toLowerCase().includes(term))
     })
-  }, [orders, search, filter, locale])
+  }, [orders, search, filter, locale, dateFrom, dateTo])
 
   const pendingCount = orders.filter((order) => ['empty', 'entered', 'received'].includes(order.result_status)).length
   const signedCount = orders.filter((order) => ['approved', 'printed'].includes(order.result_status)).length
@@ -476,7 +495,7 @@ export function RadiologyResultsWorkspace() {
   return (
     <div className="space-y-4">
       <PageHeader
-        title={tr('nav.radiologyResults')}
+        title={mode === 'ultrasound' ? (locale === 'ar' ? 'نتائج الموجات' : 'Ultrasound results') : mode === 'radiology' ? (locale === 'ar' ? 'نتائج الأشعة' : 'Radiology results') : tr('nav.radiologyResults')}
         subtitle={tr('radiologyWorkspace.subtitle')}
         actions={
           <Button variant="outline" size="sm" loading={worklistQuery.isFetching} onClick={() => void worklistQuery.refetch()}>
@@ -518,12 +537,22 @@ export function RadiologyResultsWorkspace() {
           </div>
         </div>
 
-        <Input
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
-          placeholder={tr('radiologyWorkspace.searchPlaceholder')}
-          className="mb-3 max-w-md"
-        />
+        <div className="mb-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+          <Field label={locale === 'ar' ? 'من تاريخ' : 'From date'}>
+            <Input type="date" value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} />
+          </Field>
+          <Field label={locale === 'ar' ? 'إلى تاريخ' : 'To date'}>
+            <Input type="date" value={dateTo} onChange={(event) => setDateTo(event.target.value)} />
+          </Field>
+          <Field label={locale === 'ar' ? 'بحث بالاسم/الرقم' : 'Search by name/ID'}>
+            <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder={tr('radiologyWorkspace.searchPlaceholder')} />
+          </Field>
+          <div className="flex items-end">
+            <Button variant="outline" size="sm" onClick={() => { const tday=todayStr(); setDateFrom(tday); setDateTo(tday); setFilter('all'); }}>
+              {locale === 'ar' ? 'طلبات اليوم' : "Today's orders"}
+            </Button>
+          </div>
+        </div>
 
         {filtered.length ? (
           <div className="scrollbar-none flex gap-2 overflow-x-auto pb-1">

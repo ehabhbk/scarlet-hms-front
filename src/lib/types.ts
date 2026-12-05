@@ -257,6 +257,9 @@ export interface PublicQueueTicket {
   department_ar?: string
   department_en?: string
   doctor?: string
+  patient_name?: string
+  patient_name_ar?: string
+  patient_name_en?: string
 }
 
 export interface PublicQueueBoard {

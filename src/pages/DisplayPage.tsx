@@ -124,8 +124,10 @@ export function DisplayPage() {
     year: 'numeric',
   }).format(now)
 
-  const current = board?.current ?? null
+  const rawCurrent = board?.current ?? null
   const next = board?.next ?? []
+  const current = rawCurrent ?? (next.length > 0 ? next[0] : null)
+  const nextList = rawCurrent ? next : next.slice(1)
   const calledOthers = (board?.called ?? []).filter((ticket) => ticket.id !== current?.id)
 
   const toggleVoice = () => {
@@ -156,9 +158,17 @@ export function DisplayPage() {
     if (spokenSignatureRef.current === signature) return
     spokenSignatureRef.current = signature
 
-    const department = current.department_ar ?? current.department_en ?? ''
-    const clinic = current.doctor ? `، عيادة ${current.doctor}` : ''
-    const announcement = `المريض رقم ${current.number} إلى ${department}${clinic}`
+    const department = locale === 'ar'
+      ? (current.department_ar ?? current.department_en ?? '')
+      : (current.department_en ?? current.department_ar ?? '')
+    const patientName = locale === 'ar'
+      ? ((current as any).patient_name_ar ?? (current as any).patient_name ?? (current as any).patient_name_en ?? '')
+      : ((current as any).patient_name_en ?? (current as any).patient_name ?? (current as any).patient_name_ar ?? '')
+    const doctor = current.doctor ?? ''
+
+    const announcement = locale === 'ar'
+      ? `يرجى من ${patientName || ('الرقم ' + current.number)} التوجه إلى ${department || 'القسم'}${doctor ? (' لمقابلة الطبيب ' + doctor) : ''}`
+      : `Please ${patientName || ('number ' + current.number)}, proceed to ${department || 'the department'}${doctor ? (' to see ' + doctor) : ''}`
 
     playAlertTone(audioContextRef.current)
     speakArabic(announcement)
@@ -171,6 +181,9 @@ export function DisplayPage() {
     current?.department_ar,
     current?.department_en,
     current?.doctor,
+    (current as any)?.patient_name,
+    (current as any)?.patient_name_ar,
+    (current as any)?.patient_name_en,
     locale,
   ])
 
@@ -298,12 +311,18 @@ export function DisplayPage() {
             <div className="mt-7 text-center">
               <p className="text-xl font-bold sm:text-2xl">
                 {current
-                  ? locale === 'ar'
-                    ? current.department_ar
-                    : current.department_en
+                  ? ((locale === 'ar'
+                      ? ((current as any).patient_name_ar ?? (current as any).patient_name)
+                      : ((current as any).patient_name_en ?? (current as any).patient_name))
+                    || (locale === 'ar' ? current.department_ar : current.department_en))
                   : t('display.pleaseWait')}
               </p>
-              {current?.doctor ? <p className="mt-1 text-sm text-white/50">{current.doctor}</p> : null}
+              {current ? (
+                <p className="mt-1 text-sm text-white/60">
+                  {(locale === 'ar' ? current.department_ar : current.department_en) ?? ''}
+                  {current.doctor ? ` · ${current.doctor}` : ''}
+                </p>
+              ) : null}
             </div>
 
             <div className="mt-8 flex flex-wrap items-center justify-center gap-2">
@@ -334,8 +353,8 @@ export function DisplayPage() {
               </div>
 
               <div className="mt-3 grid gap-2">
-                {next.length ? (
-                  next.map((ticket, index) => (
+                {nextList.length ? (
+                  nextList.map((ticket, index) => (
                     <div
                       key={ticket.id ?? ticket.number}
                       className={cn(

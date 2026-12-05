@@ -16,6 +16,7 @@ import {
   ListChecks,
   PlugZap,
   Printer,
+  Search,
   Radio,
   RefreshCw,
   RotateCcw,
@@ -373,6 +374,10 @@ export function ResultEntryWorkspace() {
   const [messages, setMessages] = useState<LabDeviceMessage[]>([])
   const [loadingMessages, setLoadingMessages] = useState(false)
   const [busyMessageId, setBusyMessageId] = useState<number | null>(null)
+  const [search, setSearch] = useState('')
+  const todayStr = () => new Date().toISOString().slice(0,10)
+  const [dateFrom, setDateFrom] = useState(todayStr())
+  const [dateTo, setDateTo] = useState(todayStr())
   const sampleScrollRef = useRef<HTMLDivElement>(null)
 
   const worklistQuery = useQuery({
@@ -384,7 +389,16 @@ export function ResultEntryWorkspace() {
   })
 
   // Newest sample first in the sample rail.
-  const orders = [...(worklistQuery.data ?? [])].sort((a, b) => b.id - a.id)
+  const allOrders = [...(worklistQuery.data ?? [])].sort((a, b) => b.id - a.id)
+  const needle = search.trim().toLowerCase()
+  const orders = allOrders.filter((order) => {
+    const day = String(order.ordered_at ?? (order as any).created_at ?? '').slice(0,10)
+    if (dateFrom && day && day < dateFrom) return false
+    if (dateTo && day && day > dateTo) return false
+    if (!needle) return true
+    return [sampleReference(order), patientDisplayName(order.patient, locale), order.patient?.mrn ?? '', order.order_number]
+      .join(' ').toLowerCase().includes(needle)
+  })
   const selectedOrder = orders.find((order) => order.id === selectedOrderId) ?? orders[0] ?? null
   const items = selectedOrder?.items ?? []
   const selectedItem = items.find((item) => item.id === itemId) ?? items[0] ?? null
@@ -1099,6 +1113,15 @@ export function ResultEntryWorkspace() {
           </div>
         </div>
 
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <div className="relative w-full sm:max-w-xs">
+            <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-subtle" />
+            <Input className="ps-9" placeholder="بحث بالاسم / MRN / رقم العينة..." value={search} onChange={(e)=>setSearch(e.target.value)} />
+          </div>
+          <input type="date" value={dateFrom} onChange={(e)=>setDateFrom(e.target.value)} className="h-10 rounded-xl border border-line bg-surface px-3 text-sm text-ink outline-none focus:border-scarlet-400" />
+          <input type="date" value={dateTo} onChange={(e)=>setDateTo(e.target.value)} className="h-10 rounded-xl border border-line bg-surface px-3 text-sm text-ink outline-none focus:border-scarlet-400" />
+          <button type="button" onClick={()=>{const t=todayStr(); setDateFrom(t); setDateTo(t);}} className="h-10 rounded-xl border border-line bg-surface px-3 text-sm font-semibold text-ink-muted hover:bg-surface-muted">عينات اليوم</button>
+        </div>
         <div ref={sampleScrollRef} className="grid grid-flow-col grid-rows-2 gap-2.5 overflow-x-auto pb-2" dir="rtl">
           {orders.map((order, index) => {
             const active = order.id === selectedOrder.id

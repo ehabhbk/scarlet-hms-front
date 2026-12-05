@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Clock3,
   FileText,
+  Headphones,
   Search,
   Stethoscope,
   UserRound,
@@ -279,6 +280,8 @@ export function EncountersPage() {
   const startExamMutation = useMutation({
     mutationFn: async (encounter: Encounter) => {
       if (encounter.status === 'open') {
+        // The backend also moves the linked queue ticket into service so the
+        // waiting screen announces the patient in Arabic.
         await api.patch(`/encounters/${encounter.id}`, { status: 'in_progress' })
       }
       return encounter
@@ -286,6 +289,8 @@ export function EncountersPage() {
     onSuccess: (encounter) => {
       toast.success(t('clinic.startExamSuccess'))
       void queryClient.invalidateQueries({ queryKey: ['encounters'] })
+      void queryClient.invalidateQueries({ queryKey: ['queues'] })
+      void queryClient.invalidateQueries({ queryKey: ['public-queue'] })
       navigate(`/encounters/${encounter.id}`)
     },
     onError: (error) => toast.error(parseApiError(error).message || t('errors.generic')),
@@ -465,16 +470,14 @@ export function EncountersPage() {
             ) : null}
           </div>
 
-          <div className="max-h-[calc(100vh-24rem)] space-y-2 overflow-y-auto p-3">
+          <div className="max-h-[calc(100vh-14rem)] space-y-2 overflow-y-auto p-3">
             {patientQueue.length ? (
               patientQueue.map((encounter) => {
                 const meta = statusMeta(encounter)
                 const isSelected = selectedId === encounter.id
                 return (
-                  <button
+                  <div
                     key={encounter.id}
-                    type="button"
-                    onClick={() => setSelectedId(encounter.id)}
                     className={cn(
                       'w-full rounded-xl border p-3 text-start transition',
                       meta.card,
@@ -482,26 +485,44 @@ export function EncountersPage() {
                     )}
                   >
                     <div className="flex items-start gap-2.5">
-                      <Avatar name={patientDisplayName(encounter.patient, locale)} size="sm" tone="neutral" />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-2">
-                          <p className="flex min-w-0 items-center gap-1 truncate text-sm font-bold text-ink">
-                            <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', meta.dot)} />
-                            {patientDisplayName(encounter.patient, locale)}
+                      <button
+                        type="button"
+                        onClick={() => setSelectedId(encounter.id)}
+                        className="flex min-w-0 flex-1 items-start gap-2.5 text-start"
+                      >
+                        <Avatar name={patientDisplayName(encounter.patient, locale)} size="sm" tone="neutral" />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="flex min-w-0 items-center gap-1 truncate text-sm font-bold text-ink">
+                              <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', meta.dot)} />
+                              {patientDisplayName(encounter.patient, locale)}
+                            </p>
+                            <Badge tone={meta.tone}>{meta.label}</Badge>
+                          </div>
+                          <p className="mt-0.5 truncate text-[11px] text-ink-muted">
+                            {encounter.patient?.mrn}
+                            {encounter.patient?.age !== null && encounter.patient?.age !== undefined ? ` · ${encounter.patient.age} ${t('common.years')}` : ''}
                           </p>
-                          <Badge tone={meta.tone}>{meta.label}</Badge>
+                          <p className="mt-0.5 flex items-center justify-between gap-2 text-[10px] text-ink-subtle">
+                            <span className="truncate">{timeOf(encounter.started_at)} · {encounter.doctor?.name ?? t('clinic.noneOnDuty')}</span>
+                            <ChevronRight className="h-3.5 w-3.5 shrink-0 rtl:rotate-180" />
+                          </p>
                         </div>
-                        <p className="mt-0.5 truncate text-[11px] text-ink-muted">
-                          {encounter.patient?.mrn}
-                          {encounter.patient?.age !== null && encounter.patient?.age !== undefined ? ` · ${encounter.patient.age} ${t('common.years')}` : ''}
-                        </p>
-                        <p className="mt-0.5 flex items-center justify-between gap-2 text-[10px] text-ink-subtle">
-                          <span className="truncate">{timeOf(encounter.started_at)} · {encounter.doctor?.name ?? t('clinic.noneOnDuty')}</span>
-                          <ChevronRight className="h-3.5 w-3.5 shrink-0 rtl:rotate-180" />
-                        </p>
-                      </div>
+                      </button>
+                      {encounter.status !== 'completed' && !encounter.is_signed ? (
+                        <button
+                          type="button"
+                          title={locale === 'ar' ? 'بدء الزيارة' : 'Start visit'}
+                          aria-label={locale === 'ar' ? 'بدء الزيارة' : 'Start visit'}
+                          onClick={(e) => { e.stopPropagation(); startExamMutation.mutate(encounter) }}
+                          disabled={startExamMutation.isPending && startExamMutation.variables?.id === encounter.id}
+                          className="mt-0.5 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-scarlet-200 bg-white text-scarlet-700 shadow-sm transition hover:bg-scarlet-50 hover:text-scarlet-800 disabled:opacity-60"
+                        >
+                          <Headphones className="h-4 w-4" />
+                        </button>
+                      ) : null}
                     </div>
-                  </button>
+                  </div>
                 )
               })
             ) : (
@@ -533,14 +554,14 @@ export function EncountersPage() {
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  {selected.status !== 'completed' ? (
+                  {selected.status === 'open' ? (
                     <Button
                       size="sm"
                       loading={startExamMutation.isPending && startExamMutation.variables?.id === selected.id}
                       onClick={() => startExamMutation.mutate(selected)}
                     >
-                      <Stethoscope className="h-4 w-4" />
-                      {selected.status === 'in_progress' ? t('clinic.continueVisit') : t('clinic.startExam')}
+                      <Headphones className="h-4 w-4" />
+                      {t('clinic.startExam')}
                     </Button>
                   ) : (
                     <Button size="sm" variant="outline" onClick={() => navigate(`/encounters/${selected.id}`)}>

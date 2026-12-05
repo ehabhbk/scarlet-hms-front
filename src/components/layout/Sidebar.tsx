@@ -35,6 +35,7 @@ import {
   TrendingUp,
   UserCog,
   Users,
+  Waves,
   X,
 } from 'lucide-react'
 import { BrandMark } from '@/components/brand/Brand'
@@ -118,7 +119,8 @@ function useNavSections(): NavSection[] {
           icon: ScanLine,
           permission: 'radiology.view',
           children: [
-            { to: '/radiology', label: 'nav.radiologyResults', icon: ScanLine, end: true },
+            { to: '/radiology?section=radiology', label: 'nav.radiologyResults', icon: ScanLine, end: true },
+            { to: '/radiology?section=ultrasound', label: 'nav.ultrasoundResults', icon: Waves, end: true },
           ],
         },
         { to: '/pharmacy', label: 'nav.pharmacy', icon: Pill, permission: 'prescriptions.view', end: true },
