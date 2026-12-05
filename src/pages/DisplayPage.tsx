@@ -45,19 +45,21 @@ function playAlertTone(context: AudioContext | null) {
   oscillator.stop(start + 0.45)
 }
 
-function speakArabic(text: string) {
+function speakAnnouncement(text: string, locale: string) {
   if (! ('speechSynthesis' in window)) return
 
   window.speechSynthesis.cancel()
   const utterance = new SpeechSynthesisUtterance(text)
-  utterance.lang = 'ar-SA'
-  utterance.rate = 0.88
+  utterance.lang = locale === 'ar' ? 'ar-SA' : 'en-GB'
+  utterance.rate = locale === 'ar' ? 0.82 : 0.95
   utterance.pitch = 1
   utterance.volume = 1
 
-  const arabicVoice = window.speechSynthesis.getVoices()
-    .find((voice) => voice.lang.toLowerCase().startsWith('ar'))
-  if (arabicVoice) utterance.voice = arabicVoice
+  const voices = window.speechSynthesis.getVoices()
+  const preferred = locale === 'ar'
+    ? voices.find((voice) => voice.lang.toLowerCase().startsWith('ar'))
+    : voices.find((voice) => voice.lang.toLowerCase().startsWith('en'))
+  if (preferred) utterance.voice = preferred
 
   window.speechSynthesis.speak(utterance)
 }
@@ -71,9 +73,36 @@ export function DisplayPage() {
 
   const paramBranch = params.branchId ? Number(params.branchId) : null
   const [branchId, setBranchId] = useState<number | null>(paramBranch)
-  const [voiceEnabled, setVoiceEnabled] = useState(() => localStorage.getItem('queue_voice_enabled') === '1')
+  const [voiceEnabled, setVoiceEnabled] = useState(() => localStorage.getItem('queue_voice_enabled') !== '0')
+  const [audioUnlocked, setAudioUnlocked] = useState(false)
   const audioContextRef = useRef<AudioContext | null>(null)
   const spokenSignatureRef = useRef<string | null>(null)
+  const [announcementNonce, setAnnouncementNonce] = useState(0)
+
+  const unlockAudio = () => {
+    if (typeof AudioContext !== 'undefined' && ! audioContextRef.current) {
+      audioContextRef.current = new AudioContext()
+    }
+    void audioContextRef.current?.resume()
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.getVoices()
+      window.speechSynthesis.resume()
+    }
+    setAudioUnlocked(true)
+  }
+
+  // Browsers only allow audio after a user gesture. The display screen is a
+  // kiosk, so the first click/keypress anywhere unlocks the announcement audio.
+  useEffect(() => {
+    if (audioUnlocked) return
+    const handler = () => unlockAudio()
+    window.addEventListener('pointerdown', handler, { once: true })
+    window.addEventListener('keydown', handler, { once: true })
+    return () => {
+      window.removeEventListener('pointerdown', handler)
+      window.removeEventListener('keydown', handler)
+    }
+  }, [audioUnlocked])
 
   useEffect(() => {
     setBranchId(params.branchId ? Number(params.branchId) : null)
@@ -103,7 +132,9 @@ export function DisplayPage() {
       return data.data
     },
     enabled: Boolean(branchId),
-    refetchInterval: 5000,
+    refetchInterval: 4000,
+    refetchIntervalInBackground: true,
+    refetchOnWindowFocus: true,
   })
 
   const board = boardQuery.data
@@ -136,15 +167,8 @@ export function DisplayPage() {
     localStorage.setItem('queue_voice_enabled', enabled ? '1' : '0')
 
     if (enabled) {
-      if (typeof AudioContext !== 'undefined' && ! audioContextRef.current) {
-        audioContextRef.current = new AudioContext()
-      }
-      void audioContextRef.current?.resume()
+      unlockAudio()
       playAlertTone(audioContextRef.current)
-      if ('speechSynthesis' in window) {
-        window.speechSynthesis.getVoices()
-        window.speechSynthesis.resume()
-      }
       spokenSignatureRef.current = null
     } else if ('speechSynthesis' in window) {
       window.speechSynthesis.cancel()
@@ -152,7 +176,7 @@ export function DisplayPage() {
   }
 
   useEffect(() => {
-    if (! voiceEnabled || ! current?.id) return
+    if (! voiceEnabled || ! audioUnlocked || ! current?.id) return
 
     const signature = `${current.id}:${current.called_at ?? ''}:${current.status}`
     if (spokenSignatureRef.current === signature) return
@@ -171,9 +195,10 @@ export function DisplayPage() {
       : `Please ${patientName || ('number ' + current.number)}, proceed to ${department || 'the department'}${doctor ? (' to see ' + doctor) : ''}`
 
     playAlertTone(audioContextRef.current)
-    speakArabic(announcement)
+    speakAnnouncement(announcement, locale)
   }, [
     voiceEnabled,
+    audioUnlocked,
     current?.id,
     current?.called_at,
     current?.status,
@@ -185,6 +210,7 @@ export function DisplayPage() {
     (current as any)?.patient_name_ar,
     (current as any)?.patient_name_en,
     locale,
+    announcementNonce,
   ])
 
   useEffect(() => () => {
@@ -277,12 +303,38 @@ export function DisplayPage() {
           </div>
         </header>
 
+        {!audioUnlocked || !voiceEnabled ? (
+          <button
+            type="button"
+            onClick={() => { if (!voiceEnabled) toggleVoice(); else unlockAudio() }}
+            className="mt-3 flex w-full items-center justify-center gap-2 rounded-2xl border border-amber-300/40 bg-amber-400/15 px-4 py-3 text-sm font-bold text-amber-50 backdrop-blur transition hover:bg-amber-400/25"
+          >
+            <Volume2 className="h-5 w-5" />
+            {locale === 'ar'
+              ? 'اضغط هنا لتفعيل النداء الصوتي ونداء المرضى بالعربية'
+              : 'Tap here to enable voice and call patients by name'}
+          </button>
+        ) : null}
+
         <main className="grid flex-1 items-stretch gap-5 py-6 lg:grid-cols-[1.2fr_1fr]">
           <section className="relative flex flex-col items-center justify-center overflow-hidden rounded-[2rem] border border-white/10 bg-white/[0.06] px-6 py-10 backdrop-blur-sm">
             <div className="pointer-events-none absolute inset-x-10 top-0 h-px bg-gradient-to-r from-transparent via-white/30 to-transparent" />
-            <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.3em] text-white/50">
-              <Megaphone className="h-4 w-4 text-scarlet-200" />
-              {t('display.nowServing')}
+            <div className="flex w-full items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.3em] text-white/50">
+                <Megaphone className="h-4 w-4 text-scarlet-200" />
+                {t('display.nowServing')}
+              </div>
+              {current ? (
+                <button
+                  type="button"
+                  onClick={() => { if (!audioUnlocked) unlockAudio(); spokenSignatureRef.current = null; setAnnouncementNonce((value) => value + 1) }}
+                  className="flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/10 px-3 py-1.5 text-[11px] font-bold text-white/80 backdrop-blur transition hover:bg-white/20"
+                  title={locale === 'ar' ? 'إعادة النداء' : 'Announce again'}
+                >
+                  <Volume2 className="h-3.5 w-3.5" />
+                  {locale === 'ar' ? 'إعادة النداء' : 'Announce again'}
+                </button>
+              ) : null}
             </div>
 
             <div className="relative mt-6 flex items-center justify-center">
@@ -294,7 +346,11 @@ export function DisplayPage() {
                       {current.number}
                     </span>
                     <span className="mt-3 rounded-full bg-white/10 px-3 py-1 text-[11px] font-semibold text-white/70">
-                      {current.status === 'called' ? t('queues.called') : t('queues.inProgress')}
+                      {current.status === 'called'
+                        ? t('queues.called')
+                        : current.status === 'waiting'
+                          ? t('queues.waiting')
+                          : t('queues.inProgress')}
                     </span>
                   </div>
                 </>

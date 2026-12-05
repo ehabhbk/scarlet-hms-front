@@ -23,6 +23,7 @@ import {
   Loader2,
   Lock,
   Minus,
+  Pencil,
   Pill,
   Plus,
   Printer,
@@ -57,6 +58,8 @@ import type {
   EncounterHistoryData,
   EncounterServiceItem,
   LabOrder,
+  PatientAllergy,
+  PatientCondition,
   PatientVital,
   Prescription,
   QueueBoard,
@@ -160,6 +163,11 @@ const emptyDiagnosis = {
 
 const emptyNote = { type: 'progress', content: '', sign: false }
 
+const bloodTypes = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-']
+
+const emptyAllergyDraft = { allergen: '', reaction: '', severity: 'mild' }
+const emptyConditionDraft = { type: 'chronic', code: '', name_ar: '', name_en: '', diagnosed_on: '', notes: '' }
+
 type RequestKind = 'service' | 'lab' | 'radiology'
 
 interface RequestCatalogItem {
@@ -217,6 +225,7 @@ export function EncounterDetailPage() {
   const { data: meta } = useMeta()
   const canUpdate = usePermission('encounters.update')
   const canSign = usePermission('encounters.sign')
+  const canUpdatePatient = usePermission('patients.update')
   const canAddVitals = usePermission('vitals.create')
   const canAddDiagnosis = usePermission('diagnoses.create')
   const canAddNote = usePermission('clinical_notes.create')
@@ -233,6 +242,10 @@ export function EncounterDetailPage() {
   const [noteForm, setNoteForm] = useState(emptyNote)
   const [tab, setTab] = useState('patient')
   const [callOpen, setCallOpen] = useState(false)
+  const [allergyEditor, setAllergyEditor] = useState<{ open: boolean; editing: PatientAllergy | null }>({ open: false, editing: null })
+  const [conditionEditor, setConditionEditor] = useState<{ open: boolean; editing: PatientCondition | null }>({ open: false, editing: null })
+  const [allergyDraft, setAllergyDraft] = useState(emptyAllergyDraft)
+  const [conditionDraft, setConditionDraft] = useState(emptyConditionDraft)
 
   const [assignDrafts, setAssignDrafts] = useState<Record<number, { doctor_id: string; nurse_ids: string[] }>>({})
   const [assignOpen, setAssignOpen] = useState<Record<number, 'doctor' | 'nurse' | null>>({})
@@ -365,6 +378,8 @@ export function EncounterDetailPage() {
     void queryClient.invalidateQueries({ queryKey: ['patient-timeline'] })
     void queryClient.invalidateQueries({ queryKey: ['dashboard'] })
     void queryClient.invalidateQueries({ queryKey: ['queues'] })
+    void queryClient.invalidateQueries({ queryKey: ['queue-board'] })
+    void queryClient.invalidateQueries({ queryKey: ['public-queue'] })
     void queryClient.invalidateQueries({ queryKey: ['reception', 'public-queue'] })
     void queryClient.invalidateQueries({ queryKey: ['reception', 'visits'] })
   }
@@ -406,6 +421,121 @@ export function EncounterDetailPage() {
     onError: (error) => toast.error(parseApiError(error).message || t('errors.generic')),
   })
 
+  const refreshPatient = () => {
+    void queryClient.invalidateQueries({ queryKey: ['encounter', encounterId] })
+    void queryClient.invalidateQueries({ queryKey: ['encounters'] })
+    if (patientId) {
+      void queryClient.invalidateQueries({ queryKey: ['patient', patientId] })
+      void queryClient.invalidateQueries({ queryKey: ['patient-timeline', patientId] })
+      void queryClient.invalidateQueries({ queryKey: ['encounters', 'patient-history', patientId] })
+    }
+  }
+
+  const bloodTypeMutation = useMutation({
+    mutationFn: async (bloodType: string) => {
+      await api.patch(`/patients/${patientId}`, { blood_type: bloodType || null })
+    },
+    onSuccess: () => {
+      toast.success(t('common.saved'))
+      refreshPatient()
+    },
+    onError: (error) => toast.error(parseApiError(error).message || t('errors.generic')),
+  })
+
+  const openAllergyEditor = (allergy?: PatientAllergy) => {
+    setAllergyDraft(
+      allergy
+        ? { allergen: allergy.allergen, reaction: allergy.reaction ?? '', severity: allergy.severity }
+        : emptyAllergyDraft,
+    )
+    setAllergyEditor({ open: true, editing: allergy ?? null })
+  }
+
+  const openConditionEditor = (condition?: PatientCondition) => {
+    setConditionDraft(
+      condition
+        ? {
+            type: condition.type,
+            code: condition.code ?? '',
+            name_ar: condition.name_ar,
+            name_en: condition.name_en ?? '',
+            diagnosed_on: condition.diagnosed_on ? condition.diagnosed_on.slice(0, 10) : '',
+            notes: condition.notes ?? '',
+          }
+        : emptyConditionDraft,
+    )
+    setConditionEditor({ open: true, editing: condition ?? null })
+  }
+
+  const allergyMutation = useMutation({
+    mutationFn: async () => {
+      const payload = {
+        allergen: allergyDraft.allergen.trim(),
+        reaction: allergyDraft.reaction.trim() || null,
+        severity: allergyDraft.severity,
+      }
+      if (allergyEditor.editing) {
+        await api.patch(`/patients/${patientId}/allergies/${allergyEditor.editing.id}`, payload)
+      } else {
+        await api.post(`/patients/${patientId}/allergies`, payload)
+      }
+    },
+    onSuccess: () => {
+      toast.success(allergyEditor.editing ? t('common.saved') : t('patients.allergyAdded'))
+      setAllergyEditor({ open: false, editing: null })
+      refreshPatient()
+    },
+    onError: (error) => toast.error(parseApiError(error).message || t('errors.generic')),
+  })
+
+  const conditionMutation = useMutation({
+    mutationFn: async () => {
+      const payload = {
+        type: conditionDraft.type,
+        code: conditionDraft.code.trim() || null,
+        name_ar: conditionDraft.name_ar.trim(),
+        name_en: conditionDraft.name_en.trim() || null,
+        diagnosed_on: conditionDraft.diagnosed_on || null,
+        notes: conditionDraft.notes.trim() || null,
+      }
+      if (conditionEditor.editing) {
+        await api.patch(`/patients/${patientId}/conditions/${conditionEditor.editing.id}`, payload)
+      } else {
+        await api.post(`/patients/${patientId}/conditions`, payload)
+      }
+    },
+    onSuccess: () => {
+      toast.success(conditionEditor.editing ? t('common.saved') : t('patients.conditionAdded'))
+      setConditionEditor({ open: false, editing: null })
+      refreshPatient()
+    },
+    onError: (error) => toast.error(parseApiError(error).message || t('errors.generic')),
+  })
+
+  const deleteAllergyMutation = useMutation({
+    mutationFn: async (allergy: PatientAllergy) => {
+      await api.delete(`/patients/${patientId}/allergies/${allergy.id}`)
+    },
+    onSuccess: () => {
+      toast.success(t('patients.allergyRemoved'))
+      setAllergyEditor({ open: false, editing: null })
+      refreshPatient()
+    },
+    onError: (error) => toast.error(parseApiError(error).message || t('errors.generic')),
+  })
+
+  const deleteConditionMutation = useMutation({
+    mutationFn: async (condition: PatientCondition) => {
+      await api.delete(`/patients/${patientId}/conditions/${condition.id}`)
+    },
+    onSuccess: () => {
+      toast.success(t('patients.conditionRemoved'))
+      setConditionEditor({ open: false, editing: null })
+      refreshPatient()
+    },
+    onError: (error) => toast.error(parseApiError(error).message || t('errors.generic')),
+  })
+
   const signMutation = useMutation({
     mutationFn: async () => {
       const { data } = await api.post<ApiEnvelope<Encounter>>(`/encounters/${encounterId}/sign`)
@@ -415,7 +545,7 @@ export function EncounterDetailPage() {
       toast.success(t('encounters.signSuccess'))
       setSignOpen(false)
       invalidate()
-      setCallOpen(true)
+      navigate('/encounters')
     },
     onError: (error) => toast.error(parseApiError(error).message || t('encounters.signRequiresContent')),
   })
@@ -924,7 +1054,20 @@ export function EncounterDetailPage() {
                 </div>
                 <div className="rounded-lg bg-surface-muted/60 px-2.5 py-2">
                   <p className="text-[10px] font-semibold text-ink-subtle">{locale === 'ar' ? 'فصيلة الدم' : 'Blood type'}</p>
-                  <p className="mt-0.5 text-xs font-bold text-ink">{patient?.blood_type ?? '—'}</p>
+                  {canUpdatePatient && patient?.id ? (
+                    <Select
+                      value={patient.blood_type ?? ''}
+                      onChange={(event) => bloodTypeMutation.mutate(event.target.value)}
+                      disabled={bloodTypeMutation.isPending}
+                      className="mt-1 h-8 text-xs"
+                      aria-label={t('patients.bloodType')}
+                    >
+                      <option value="">—</option>
+                      {bloodTypes.map((type) => <option key={type} value={type}>{type}</option>)}
+                    </Select>
+                  ) : (
+                    <p className="mt-0.5 text-xs font-bold text-ink">{patient?.blood_type ?? '—'}</p>
+                  )}
                 </div>
                 <div className="rounded-lg bg-surface-muted/60 px-2.5 py-2">
                   <p className="text-[10px] font-semibold text-ink-subtle">{locale === 'ar' ? 'الهاتف' : 'Phone'}</p>
@@ -932,19 +1075,43 @@ export function EncounterDetailPage() {
                 </div>
               </div>
               <div className="space-y-1 text-xs">
-                <p className="text-ink-muted">{locale === 'ar' ? 'التاريخ الميلادي' : 'Date of birth'}: <span className="font-semibold text-ink">{patient?.date_of_birth ?? '—'}</span></p>
                 <p className="text-ink-muted">{locale === 'ar' ? 'العنوان' : 'Address'}: <span className="font-semibold text-ink">{patient?.address ?? '—'}</span></p>
                 <p className="text-ink-muted">{locale === 'ar' ? 'التأمين' : 'Insurance'}: <span className="font-semibold text-ink">{encounter.insurance?.provider ?? '—'}</span></p>
               </div>
               <div>
-                <p className="mb-1.5 flex items-center gap-1.5 text-[11px] font-bold text-ink-muted">
-                  <AlertTriangle className="h-3.5 w-3.5 text-danger-600" />
-                  {t('encounters.allergies')}
-                </p>
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <p className="flex items-center gap-1.5 text-[11px] font-bold text-ink-muted">
+                    <AlertTriangle className="h-3.5 w-3.5 text-danger-600" />
+                    {t('encounters.allergies')}
+                  </p>
+                  {canUpdatePatient && patient?.id ? (
+                    <button
+                      type="button"
+                      onClick={() => openAllergyEditor()}
+                      className="inline-flex items-center gap-1 rounded-lg px-1.5 py-0.5 text-[10px] font-bold text-scarlet-700 transition hover:bg-scarlet-50"
+                    >
+                      <Plus className="h-3 w-3" />
+                      {t('patients.addAllergy')}
+                    </button>
+                  ) : null}
+                </div>
                 {allergies.length ? (
                   <div className="flex flex-wrap gap-1.5">
                     {allergies.map((allergy) => (
-                      <Badge key={allergy.id} tone="danger">{allergy.allergen}</Badge>
+                      canUpdatePatient ? (
+                        <button
+                          key={allergy.id}
+                          type="button"
+                          onClick={() => openAllergyEditor(allergy)}
+                          title={t('common.edit')}
+                          className="inline-flex items-center gap-1 rounded-full bg-danger-50 px-2.5 py-1 text-[11px] font-semibold text-danger-700 ring-1 ring-inset ring-danger-100 transition hover:bg-danger-100"
+                        >
+                          {allergy.allergen}
+                          <Pencil className="h-2.5 w-2.5 opacity-60" />
+                        </button>
+                      ) : (
+                        <Badge key={allergy.id} tone="danger">{allergy.allergen}</Badge>
+                      )
                     ))}
                   </div>
                 ) : (
@@ -952,15 +1119,41 @@ export function EncounterDetailPage() {
                 )}
               </div>
               <div>
-                <p className="mb-1.5 flex items-center gap-1.5 text-[11px] font-bold text-ink-muted">
-                  <HeartPulse className="h-3.5 w-3.5 text-scarlet-700" />
-                  {t('encounters.conditions')}
-                </p>
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <p className="flex items-center gap-1.5 text-[11px] font-bold text-ink-muted">
+                    <HeartPulse className="h-3.5 w-3.5 text-scarlet-700" />
+                    {t('encounters.conditions')}
+                  </p>
+                  {canUpdatePatient && patient?.id ? (
+                    <button
+                      type="button"
+                      onClick={() => openConditionEditor()}
+                      className="inline-flex items-center gap-1 rounded-lg px-1.5 py-0.5 text-[10px] font-bold text-scarlet-700 transition hover:bg-scarlet-50"
+                    >
+                      <Plus className="h-3 w-3" />
+                      {t('patients.addCondition')}
+                    </button>
+                  ) : null}
+                </div>
                 {conditions.length ? (
                   <div className="flex flex-wrap gap-1.5">
-                    {conditions.map((condition) => (
-                      <Badge key={condition.id} tone="scarlet">{locale === 'ar' ? condition.name_ar : condition.name_en || condition.name_ar}</Badge>
-                    ))}
+                    {conditions.map((condition) => {
+                      const label = locale === 'ar' ? condition.name_ar : condition.name_en || condition.name_ar
+                      return canUpdatePatient ? (
+                        <button
+                          key={condition.id}
+                          type="button"
+                          onClick={() => openConditionEditor(condition)}
+                          title={t('common.edit')}
+                          className="inline-flex items-center gap-1 rounded-full bg-scarlet-50 px-2.5 py-1 text-[11px] font-semibold text-scarlet-800 ring-1 ring-inset ring-scarlet-100 transition hover:bg-scarlet-100"
+                        >
+                          {label}
+                          <Pencil className="h-2.5 w-2.5 opacity-60" />
+                        </button>
+                      ) : (
+                        <Badge key={condition.id} tone="scarlet">{label}</Badge>
+                      )
+                    })}
                   </div>
                 ) : (
                   <p className="text-xs text-ink-subtle">{locale === 'ar' ? 'لا توجد أمراض مزمنة' : 'No chronic conditions'}</p>
@@ -2224,6 +2417,159 @@ export function EncounterDetailPage() {
         ) : (
           <EmptyState icon={FlaskConical} title={t('encounters.noPreviousResults')} />
         )}
+      </Modal>
+
+      <Modal
+        open={allergyEditor.open}
+        onClose={() => setAllergyEditor({ open: false, editing: null })}
+        title={allergyEditor.editing ? `${t('common.edit')} · ${t('patients.allergy')}` : t('patients.addAllergyTitle')}
+        footer={
+          <div className="flex items-center justify-between gap-2">
+            {allergyEditor.editing ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="text-danger-600 hover:bg-danger-50 hover:text-danger-700"
+                loading={deleteAllergyMutation.isPending}
+                onClick={() => allergyEditor.editing ? deleteAllergyMutation.mutate(allergyEditor.editing) : undefined}
+              >
+                <Trash2 className="h-4 w-4" />
+                {t('common.delete')}
+              </Button>
+            ) : <span />}
+            <div className="flex items-center gap-2">
+              <Button variant="outline" size="sm" onClick={() => setAllergyEditor({ open: false, editing: null })}>
+                {t('common.cancel')}
+              </Button>
+              <Button
+                size="sm"
+                loading={allergyMutation.isPending}
+                disabled={!allergyDraft.allergen.trim()}
+                onClick={() => allergyMutation.mutate()}
+              >
+                <Save className="h-4 w-4" />
+                {t('common.save')}
+              </Button>
+            </div>
+          </div>
+        }
+      >
+        <div className="space-y-3">
+          <Field label={t('patients.allergy')} required>
+            <Input
+              value={allergyDraft.allergen}
+              onChange={(event) => setAllergyDraft({ ...allergyDraft, allergen: event.target.value })}
+              placeholder={t('patients.allergenPlaceholder')}
+              autoFocus
+            />
+          </Field>
+          <Field label={t('patients.reaction')}>
+            <Input
+              value={allergyDraft.reaction}
+              onChange={(event) => setAllergyDraft({ ...allergyDraft, reaction: event.target.value })}
+              placeholder={t('patients.reactionPlaceholder')}
+            />
+          </Field>
+          <Field label={t('patients.severity')}>
+            <Select
+              value={allergyDraft.severity}
+              onChange={(event) => setAllergyDraft({ ...allergyDraft, severity: event.target.value })}
+            >
+              <option value="mild">{t('patients.severityMild')}</option>
+              <option value="moderate">{t('patients.severityModerate')}</option>
+              <option value="severe">{t('patients.severitySevere')}</option>
+              <option value="life_threatening">{t('patients.severityLifeThreatening')}</option>
+            </Select>
+          </Field>
+        </div>
+      </Modal>
+
+      <Modal
+        open={conditionEditor.open}
+        onClose={() => setConditionEditor({ open: false, editing: null })}
+        title={conditionEditor.editing ? `${t('common.edit')} · ${t('patients.condition')}` : t('patients.addConditionTitle')}
+        footer={
+          <div className="flex items-center justify-between gap-2">
+            {conditionEditor.editing ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="text-danger-600 hover:bg-danger-50 hover:text-danger-700"
+                loading={deleteConditionMutation.isPending}
+                onClick={() => conditionEditor.editing ? deleteConditionMutation.mutate(conditionEditor.editing) : undefined}
+              >
+                <Trash2 className="h-4 w-4" />
+                {t('common.delete')}
+              </Button>
+            ) : <span />}
+            <div className="flex items-center gap-2">
+              <Button variant="outline" size="sm" onClick={() => setConditionEditor({ open: false, editing: null })}>
+                {t('common.cancel')}
+              </Button>
+              <Button
+                size="sm"
+                loading={conditionMutation.isPending}
+                disabled={!conditionDraft.name_ar.trim()}
+                onClick={() => conditionMutation.mutate()}
+              >
+                <Save className="h-4 w-4" />
+                {t('common.save')}
+              </Button>
+            </div>
+          </div>
+        }
+      >
+        <div className="space-y-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label={t('patients.conditionNameAr')} required>
+              <Input
+                value={conditionDraft.name_ar}
+                onChange={(event) => setConditionDraft({ ...conditionDraft, name_ar: event.target.value })}
+                autoFocus
+              />
+            </Field>
+            <Field label={t('patients.conditionNameEn')}>
+              <Input
+                value={conditionDraft.name_en}
+                onChange={(event) => setConditionDraft({ ...conditionDraft, name_en: event.target.value })}
+                dir="ltr"
+              />
+            </Field>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label={t('patients.conditionType')}>
+              <Select
+                value={conditionDraft.type}
+                onChange={(event) => setConditionDraft({ ...conditionDraft, type: event.target.value })}
+              >
+                <option value="chronic">{t('patients.chronic')}</option>
+                <option value="surgical">{t('patients.surgical')}</option>
+                <option value="family">{t('patients.family')}</option>
+                <option value="social">{t('patients.social')}</option>
+              </Select>
+            </Field>
+            <Field label={t('patients.diagnosisCode')}>
+              <Input
+                value={conditionDraft.code}
+                onChange={(event) => setConditionDraft({ ...conditionDraft, code: event.target.value })}
+                dir="ltr"
+              />
+            </Field>
+          </div>
+          <Field label={t('patients.diagnosedOn')}>
+            <Input
+              type="date"
+              value={conditionDraft.diagnosed_on}
+              onChange={(event) => setConditionDraft({ ...conditionDraft, diagnosed_on: event.target.value })}
+            />
+          </Field>
+          <Field label={t('patients.notes')}>
+            <Textarea
+              value={conditionDraft.notes}
+              onChange={(event) => setConditionDraft({ ...conditionDraft, notes: event.target.value })}
+            />
+          </Field>
+        </div>
       </Modal>
 
       <ConfirmDialog

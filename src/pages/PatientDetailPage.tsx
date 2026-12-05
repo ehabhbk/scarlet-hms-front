@@ -36,7 +36,7 @@ import { Tabs } from '@/components/ui/Tabs'
 import { StatusBadge } from '@/components/ui/StatusBadge'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { api, parseApiError } from '@/lib/api'
-import type { ApiEnvelope, PatientDetail, TimelineItem } from '@/lib/types'
+import type { ApiEnvelope, PatientAllergy, PatientCondition, PatientDetail, TimelineItem } from '@/lib/types'
 import { formatDate, formatDateTime, nameOf, patientDisplayName } from '@/lib/format'
 import { useLocale } from '@/hooks/useLocale'
 import { usePermission } from '@/hooks/useMeta'
@@ -46,6 +46,8 @@ type ConditionForm = { type: string; code: string; name_ar: string; name_en: str
 
 const emptyAllergy: AllergyForm = { allergen: '', reaction: '', severity: 'mild' }
 const emptyCondition: ConditionForm = { type: 'chronic', code: '', name_ar: '', name_en: '', diagnosed_on: '', notes: '' }
+
+const bloodTypes = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-']
 
 const severityTone = (severity: string) =>
   severity === 'life_threatening' || severity === 'severe' ? 'danger' : severity === 'moderate' ? 'warning' : 'neutral'
@@ -69,6 +71,8 @@ export function PatientDetailPage() {
   const [deleteTarget, setDeleteTarget] = useState<{ type: 'allergy' | 'condition'; id: number } | null>(null)
   const [allergyForm, setAllergyForm] = useState<AllergyForm>(emptyAllergy)
   const [conditionForm, setConditionForm] = useState<ConditionForm>(emptyCondition)
+  const [editingAllergy, setEditingAllergy] = useState<PatientAllergy | null>(null)
+  const [editingCondition, setEditingCondition] = useState<PatientCondition | null>(null)
 
   const { data, isLoading } = useQuery({
     queryKey: ['patient', patientId],
@@ -97,13 +101,56 @@ export function PatientDetailPage() {
     void queryClient.invalidateQueries({ queryKey: ['patient-timeline', patientId] })
   }
 
-  const allergyMutation = useMutation({
-    mutationFn: async (payload: AllergyForm) => {
-      await api.post(`/patients/${patientId}/allergies`, payload)
+  const bloodTypeMutation = useMutation({
+    mutationFn: async (bloodType: string) => {
+      await api.patch(`/patients/${patientId}`, { blood_type: bloodType || null })
     },
     onSuccess: () => {
-      toast.success(t('patients.allergyAdded'))
+      toast.success(t('common.saved'))
+      refresh()
+    },
+    onError: (error) => toast.error(parseApiError(error).message || t('errors.generic')),
+  })
+
+  const openAllergyEditor = (allergy?: PatientAllergy) => {
+    setEditingAllergy(allergy ?? null)
+    setAllergyForm(
+      allergy
+        ? { allergen: allergy.allergen, reaction: allergy.reaction ?? '', severity: allergy.severity }
+        : emptyAllergy,
+    )
+    setAllergyOpen(true)
+  }
+
+  const openConditionEditor = (condition?: PatientCondition) => {
+    setEditingCondition(condition ?? null)
+    setConditionForm(
+      condition
+        ? {
+            type: condition.type,
+            code: condition.code ?? '',
+            name_ar: condition.name_ar,
+            name_en: condition.name_en ?? '',
+            diagnosed_on: condition.diagnosed_on ? condition.diagnosed_on.slice(0, 10) : '',
+            notes: condition.notes ?? '',
+          }
+        : emptyCondition,
+    )
+    setConditionOpen(true)
+  }
+
+  const allergyMutation = useMutation({
+    mutationFn: async (payload: AllergyForm) => {
+      if (editingAllergy) {
+        await api.patch(`/patients/${patientId}/allergies/${editingAllergy.id}`, payload)
+      } else {
+        await api.post(`/patients/${patientId}/allergies`, payload)
+      }
+    },
+    onSuccess: () => {
+      toast.success(editingAllergy ? t('common.saved') : t('patients.allergyAdded'))
       setAllergyOpen(false)
+      setEditingAllergy(null)
       setAllergyForm(emptyAllergy)
       refresh()
     },
@@ -112,11 +159,16 @@ export function PatientDetailPage() {
 
   const conditionMutation = useMutation({
     mutationFn: async (payload: ConditionForm) => {
-      await api.post(`/patients/${patientId}/conditions`, payload)
+      if (editingCondition) {
+        await api.patch(`/patients/${patientId}/conditions/${editingCondition.id}`, payload)
+      } else {
+        await api.post(`/patients/${patientId}/conditions`, payload)
+      }
     },
     onSuccess: () => {
-      toast.success(t('patients.conditionAdded'))
+      toast.success(editingCondition ? t('common.saved') : t('patients.conditionAdded'))
       setConditionOpen(false)
+      setEditingCondition(null)
       setConditionForm(emptyCondition)
       refresh()
     },
@@ -253,7 +305,26 @@ export function PatientDetailPage() {
                 <InfoRow label={t('patients.nationality')} value={patient.nationality} icon={MapPin} />
                 <InfoRow label={t('patients.nationalId')} value={patient.national_id} icon={FileText} />
                 <InfoRow label={t('patients.passport')} value={patient.passport_number} icon={FileText} />
-                <InfoRow label={t('patients.bloodType')} value={patient.blood_type} icon={Droplets} />
+                <div className="flex items-start gap-3 rounded-xl border border-line bg-surface-muted/60 px-3.5 py-3">
+                  <span className="mt-0.5 text-ink-subtle"><Droplets className="h-4 w-4" /></span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[11px] font-semibold text-ink-subtle">{t('patients.bloodType')}</p>
+                    {canUpdate ? (
+                      <Select
+                        value={patient.blood_type ?? ''}
+                        onChange={(event) => bloodTypeMutation.mutate(event.target.value)}
+                        disabled={bloodTypeMutation.isPending}
+                        className="mt-1 h-8 py-0 text-xs"
+                        aria-label={t('patients.bloodType')}
+                      >
+                        <option value="">—</option>
+                        {bloodTypes.map((type) => <option key={type} value={type}>{type}</option>)}
+                      </Select>
+                    ) : (
+                      <p className="mt-0.5 break-words text-sm font-medium text-ink">{patient.blood_type || '—'}</p>
+                    )}
+                  </div>
+                </div>
                 <InfoRow label={t('patients.registeredAt')} value={formatDate(patient.created_at, locale)} icon={Clock} />
                 <InfoRow label={t('patients.registeredBranch')} value={patient.registration_branch ? nameOf(patient.registration_branch, locale) : null} icon={MapPin} />
                 <InfoRow label={t('common.status')} value={<StatusBadge status={patient.status} />} icon={Activity} />
@@ -292,7 +363,7 @@ export function PatientDetailPage() {
                   <h2 className="text-sm font-bold text-ink">{t('patients.allergiesTitle')}</h2>
                 </div>
                 {canUpdate ? (
-                  <Button variant="secondary" size="sm" onClick={() => setAllergyOpen(true)}>
+                  <Button variant="secondary" size="sm" onClick={() => openAllergyEditor()}>
                     <Plus className="h-3.5 w-3.5" />
                     {t('patients.addAllergy')}
                   </Button>
@@ -318,14 +389,24 @@ export function PatientDetailPage() {
                         </p>
                       </div>
                       {canUpdate ? (
-                        <button
-                          type="button"
-                          onClick={() => setDeleteTarget({ type: 'allergy', id: allergy.id })}
-                          className="rounded-lg p-1.5 text-ink-subtle transition hover:bg-danger-50 hover:text-danger-600"
-                          aria-label={t('common.delete')}
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => openAllergyEditor(allergy)}
+                            className="rounded-lg p-1.5 text-ink-subtle transition hover:bg-surface-sunken hover:text-ink"
+                            aria-label={t('common.edit')}
+                          >
+                            <Pencil className="h-4 w-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTarget({ type: 'allergy', id: allergy.id })}
+                            className="rounded-lg p-1.5 text-ink-subtle transition hover:bg-danger-50 hover:text-danger-600"
+                            aria-label={t('common.delete')}
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
                       ) : null}
                     </div>
                   ))}
@@ -342,7 +423,7 @@ export function PatientDetailPage() {
                   <h2 className="text-sm font-bold text-ink">{t('patients.conditionsTitle')}</h2>
                 </div>
                 {canUpdate ? (
-                  <Button variant="secondary" size="sm" onClick={() => setConditionOpen(true)}>
+                  <Button variant="secondary" size="sm" onClick={() => openConditionEditor()}>
                     <Plus className="h-3.5 w-3.5" />
                     {t('patients.addCondition')}
                   </Button>
@@ -369,14 +450,24 @@ export function PatientDetailPage() {
                         ) : null}
                       </div>
                       {canUpdate ? (
-                        <button
-                          type="button"
-                          onClick={() => setDeleteTarget({ type: 'condition', id: condition.id })}
-                          className="rounded-lg p-1.5 text-ink-subtle transition hover:bg-danger-50 hover:text-danger-600"
-                          aria-label={t('common.delete')}
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => openConditionEditor(condition)}
+                            className="rounded-lg p-1.5 text-ink-subtle transition hover:bg-surface-sunken hover:text-ink"
+                            aria-label={t('common.edit')}
+                          >
+                            <Pencil className="h-4 w-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTarget({ type: 'condition', id: condition.id })}
+                            className="rounded-lg p-1.5 text-ink-subtle transition hover:bg-danger-50 hover:text-danger-600"
+                            aria-label={t('common.delete')}
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
                       ) : null}
                     </div>
                   ))}
@@ -574,11 +665,11 @@ export function PatientDetailPage() {
 
       <Modal
         open={allergyOpen}
-        onClose={() => setAllergyOpen(false)}
-        title={t('patients.addAllergyTitle')}
+        onClose={() => { setAllergyOpen(false); setEditingAllergy(null) }}
+        title={editingAllergy ? `${t('common.edit')} · ${t('patients.allergy')}` : t('patients.addAllergyTitle')}
         footer={
           <>
-            <Button variant="outline" onClick={() => setAllergyOpen(false)}>{t('common.cancel')}</Button>
+            <Button variant="outline" onClick={() => { setAllergyOpen(false); setEditingAllergy(null) }}>{t('common.cancel')}</Button>
             <Button
               loading={allergyMutation.isPending}
               disabled={!allergyForm.allergen.trim()}
@@ -621,11 +712,11 @@ export function PatientDetailPage() {
 
       <Modal
         open={conditionOpen}
-        onClose={() => setConditionOpen(false)}
-        title={t('patients.addConditionTitle')}
+        onClose={() => { setConditionOpen(false); setEditingCondition(null) }}
+        title={editingCondition ? `${t('common.edit')} · ${t('patients.condition')}` : t('patients.addConditionTitle')}
         footer={
           <>
-            <Button variant="outline" onClick={() => setConditionOpen(false)}>{t('common.cancel')}</Button>
+            <Button variant="outline" onClick={() => { setConditionOpen(false); setEditingCondition(null) }}>{t('common.cancel')}</Button>
             <Button
               loading={conditionMutation.isPending}
               disabled={!conditionForm.name_ar.trim()}

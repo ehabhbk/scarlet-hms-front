@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus, FlaskConical, Search, Trash2, Pencil } from 'lucide-react'
 import { toast } from 'sonner'
@@ -67,16 +67,27 @@ const newRow = (param?: LabTestParameter): ParamRow => ({
   sort_order: String(param?.sort_order ?? 0),
 })
 
-const UnitSelect = ({ value, onChange }: { value: string; onChange: (value: string) => void }) => (
-  <Select value={value} onChange={(event) => onChange(event.target.value)} className="h-8 text-xs">
-    <option value="">—</option>
-    {unitGroups.map((group) => (
-      <optgroup key={group.label} label={group.label}>
-        {group.units.map((unit) => <option key={unit} value={unit}>{unit}</option>)}
-      </optgroup>
-    ))}
-  </Select>
-)
+const unitOptions = [...new Set(unitGroups.flatMap((group) => group.units))]
+
+const UnitSelect = ({ value, onChange }: { value: string; onChange: (value: string) => void }) => {
+  const listId = useId()
+
+  return (
+    <>
+      <Input
+        list={listId}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        placeholder="اكتب الوحدة أو اخترها…"
+        className="h-8 text-xs"
+        dir="ltr"
+      />
+      <datalist id={listId}>
+        {unitOptions.map((unit) => <option key={unit} value={unit} />)}
+      </datalist>
+    </>
+  )
+}
 
 export function LabTestsSettings() {
   const queryClient = useQueryClient()

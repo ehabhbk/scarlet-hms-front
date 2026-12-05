@@ -72,7 +72,9 @@ export function QueuesPage() {
       return data.data
     },
     enabled: Boolean(branchId),
-    refetchInterval: 10_000,
+    refetchInterval: 5_000,
+    refetchIntervalInBackground: true,
+    refetchOnWindowFocus: true,
   })
 
   const invalidate = () => {

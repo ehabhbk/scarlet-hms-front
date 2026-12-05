@@ -228,7 +228,8 @@ export function RadiologyResultsWorkspace({ mode = 'all' }: { mode?: 'all' | 'ra
     },
     // New orders arrive from the clinic/reception while this screen is open, so
     // keep the tracking list fresh without requiring a manual refresh.
-    refetchInterval: 15000,
+    refetchInterval: 8_000,
+    refetchIntervalInBackground: true,
     refetchOnWindowFocus: true,
   })
 

@@ -129,6 +129,9 @@ export function SampleCollectionWorkspace({ onNewOrder }: { onNewOrder?: () => v
       const { data } = await api.get<ApiEnvelope<LabCollectionOrder[]>>('/lab-collection-worklist')
       return data.data
     },
+    refetchInterval: 8_000,
+    refetchIntervalInBackground: true,
+    refetchOnWindowFocus: true,
   })
 
   const invalidateWorklist = () => {

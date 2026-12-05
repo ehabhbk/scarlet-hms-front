@@ -386,6 +386,9 @@ export function ResultEntryWorkspace() {
       const { data } = await api.get<ApiEnvelope<LabWorklistOrder[]>>('/lab-worklist')
       return data.data
     },
+    refetchInterval: 8_000,
+    refetchIntervalInBackground: true,
+    refetchOnWindowFocus: true,
   })
 
   // Newest sample first in the sample rail.

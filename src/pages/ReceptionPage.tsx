@@ -523,7 +523,9 @@ export function ReceptionPage() {
       return data.data
     },
     enabled: Boolean(currentUser?.branch_id && selectedDepartmentId),
-    refetchInterval: 5000,
+    refetchInterval: 4000,
+    refetchIntervalInBackground: true,
+    refetchOnWindowFocus: true,
   })
 
   const globalSearchTerm = globalSearch.trim()

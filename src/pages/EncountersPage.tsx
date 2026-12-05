@@ -13,6 +13,7 @@ import {
   Stethoscope,
   UserRound,
   Users,
+  X,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { PageHeader, EmptyState } from '@/components/ui/PageHeader'
@@ -160,6 +161,7 @@ export function EncountersPage() {
       return data.data
     },
     enabled: Boolean(branchId),
+    refetchInterval: 15_000,
   })
 
   const encountersQuery = useQuery({
@@ -178,6 +180,8 @@ export function EncountersPage() {
       return data.data
     },
     enabled: Boolean(branchId),
+    refetchInterval: 8_000,
+    refetchOnWindowFocus: true,
   })
 
   const statusMeta = (encounter: Encounter) => {
@@ -217,12 +221,21 @@ export function EncountersPage() {
     return list
       .filter((encounter) => {
         if (!term) return true
-        const name = patientDisplayName(encounter.patient, locale).toLowerCase()
-        return (
-          name.includes(term)
-          || (encounter.patient?.mrn ?? '').toLowerCase().includes(term)
-          || (encounter.encounter_number ?? '').toLowerCase().includes(term)
-        )
+        const patient = encounter.patient
+        const haystack = [
+          patientDisplayName(patient, locale),
+          patient?.full_name_ar,
+          patient?.full_name_en,
+          patient?.mrn,
+          patient?.phone,
+          patient?.alt_phone,
+          patient?.national_id,
+          encounter.encounter_number,
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase()
+        return haystack.includes(term)
       })
       .sort((a, b) => {
         const rank = statusRank(a) - statusRank(b)
@@ -290,6 +303,7 @@ export function EncountersPage() {
       toast.success(t('clinic.startExamSuccess'))
       void queryClient.invalidateQueries({ queryKey: ['encounters'] })
       void queryClient.invalidateQueries({ queryKey: ['queues'] })
+      void queryClient.invalidateQueries({ queryKey: ['queue-board'] })
       void queryClient.invalidateQueries({ queryKey: ['public-queue'] })
       navigate(`/encounters/${encounter.id}`)
     },
@@ -433,9 +447,27 @@ export function EncountersPage() {
                 value={nameSearch}
                 onChange={(event) => setNameSearch(event.target.value)}
                 placeholder={t('clinic.searchPatient')}
-                className="ps-9"
+                className="ps-9 pe-9"
+                autoComplete="off"
+                autoFocus
               />
+              {nameSearch ? (
+                <button
+                  type="button"
+                  onClick={() => setNameSearch('')}
+                  className="absolute end-2.5 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full text-ink-subtle transition hover:bg-surface-sunken hover:text-ink"
+                  aria-label={t('common.clear')}
+                  title={t('common.clear')}
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              ) : null}
             </div>
+            {nameSearch ? (
+              <p className="text-[11px] font-medium text-ink-subtle">
+                {t('clinic.filterResults', { count: patientQueue.length })}
+              </p>
+            ) : null}
             <div className="flex items-center gap-2">
               <CalendarRange className="h-4 w-4 shrink-0 text-ink-subtle" />
               <Select

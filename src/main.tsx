@@ -26,6 +26,9 @@ const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       staleTime: 20_000,
+      // Multi-device sync: automatically refetch active queries every 5s (4-8s window) without reload.
+      refetchInterval: 5_000,
+      refetchIntervalInBackground: true,
       refetchOnWindowFocus: false,
       retry: (failureCount, error) => {
         const status = parseApiError(error).status
