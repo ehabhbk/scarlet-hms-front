@@ -7,12 +7,15 @@ import {
   BarChart3,
   BedDouble,
   BookOpen,
+  Boxes,
   Building2,
   CalendarClock,
   CalendarDays,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ClipboardCheck,
+  Clock3,
   DollarSign,
   FileText,
   FlaskConical,
@@ -22,17 +25,21 @@ import {
   ListOrdered,
   Microscope,
   MonitorPlay,
+  Package,
   Pill,
   Receipt,
+  RotateCcw,
   ScanLine,
   ScrollText,
   Settings,
   Shield,
   ShieldCheck,
+  ShoppingCart,
   Stethoscope,
   TestTubes,
   Ticket,
   TrendingUp,
+  Truck,
   UserCog,
   Users,
   Waves,
@@ -50,7 +57,7 @@ interface NavItem {
   to: string
   label: string
   icon: LucideIcon
-  permission?: string
+  permission?: string | string[]
   end?: boolean
   external?: boolean
   children?: NavItem[]
@@ -71,11 +78,12 @@ function matchesLocation(to: string, location: Location): boolean {
   const actual = new URLSearchParams(location.search)
   const expectedSection = expected.get('section')
 
-  // Direct visits to /laboratory and /settings land on their first section.
+  // Direct visits land on their first section.
   if (expectedSection && !actual.has('section')) {
     return (
       (pathname === '/laboratory' && expectedSection === 'collection') ||
-      (pathname === '/settings' && expectedSection === 'general')
+      (pathname === '/settings' && expectedSection === 'general') ||
+      (pathname === '/pharmacy' && expectedSection === 'dashboard')
     )
   }
 
@@ -123,7 +131,24 @@ function useNavSections(): NavSection[] {
             { to: '/radiology?section=ultrasound', label: 'nav.ultrasoundResults', icon: Waves, end: true },
           ],
         },
-        { to: '/pharmacy', label: 'nav.pharmacy', icon: Pill, permission: 'prescriptions.view', end: true },
+        {
+          to: '/pharmacy',
+          label: 'nav.pharmacy',
+          icon: Pill,
+          permission: ['prescriptions.view', 'pharmacy.view', 'pharmacy.manage', 'pharmacy.sales.create', 'pharmacy.inventory.view', 'pharmacy.purchasing.view', 'pharmacy.reports.view', 'pharmacy.shift.manage', 'pharmacy.stocktake.manage'],
+          children: [
+            { to: '/pharmacy?section=dashboard', label: 'nav.pharmacyDashboard', icon: LayoutDashboard },
+            { to: '/pharmacy?section=pos', label: 'nav.pharmacyPos', icon: ShoppingCart, permission: ['pharmacy.sales.view', 'pharmacy.sales.create'] },
+            { to: '/pharmacy?section=prescriptions', label: 'nav.pharmacyPrescriptions', icon: FileText, permission: ['prescriptions.view', 'pharmacy.sales.create'] },
+            { to: '/pharmacy?section=catalog', label: 'nav.pharmacyCatalog', icon: Package, permission: ['pharmacy.view', 'pharmacy.manage'] },
+            { to: '/pharmacy?section=inventory', label: 'nav.pharmacyInventory', icon: Boxes, permission: ['pharmacy.inventory.view', 'pharmacy.manage'] },
+            { to: '/pharmacy?section=purchasing', label: 'nav.pharmacyPurchasing', icon: Truck, permission: ['pharmacy.purchasing.view', 'pharmacy.manage'] },
+            { to: '/pharmacy?section=shifts', label: 'nav.pharmacyShifts', icon: Clock3, permission: ['pharmacy.shift.view', 'pharmacy.shift.manage'] },
+            { to: '/pharmacy?section=returns', label: 'nav.pharmacyReturns', icon: RotateCcw, permission: ['pharmacy.sales.return', 'pharmacy.sales.view'] },
+            { to: '/pharmacy?section=stocktakes', label: 'nav.pharmacyStocktakes', icon: ClipboardCheck, permission: ['pharmacy.stocktake.view', 'pharmacy.stocktake.manage'] },
+            { to: '/pharmacy?section=reports', label: 'nav.pharmacyReports', icon: BarChart3, permission: ['pharmacy.reports.view'] },
+          ],
+        },
         { to: '/billing', label: 'nav.billing', icon: Receipt, permission: 'billing.view', end: true },
         { to: '/insurance', label: 'nav.insurance', icon: Shield, permission: 'insurance.view', end: true },
         {
@@ -234,7 +259,11 @@ export function Sidebar() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location.pathname, location.search])
 
-  const isVisible = (item: NavItem) => !item.permission || Boolean(user?.permissions?.includes(item.permission))
+  const isVisible = (item: NavItem) => {
+    if (!item.permission) return true
+    const required = Array.isArray(item.permission) ? item.permission : [item.permission]
+    return required.some((permission) => Boolean(user?.permissions?.includes(permission)))
+  }
 
   const toggle = (to: string) => {
     if (collapsed) {

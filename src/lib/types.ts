@@ -536,7 +536,7 @@ export interface AppointmentSummary {
 }
 
 
-// Enterprise modules
+// Enterprise modules — Pharmacy
 export interface Medication {
   id: number
   code: string
@@ -550,6 +550,28 @@ export interface Medication {
   stock_quantity: number
   reorder_level: number
   is_active: boolean
+  barcode?: string | null
+  brand_name?: string | null
+  scientific_name?: string | null
+  category?: string | null
+  drug_class?: string | null
+  active_ingredient?: string | null
+  dosage_form?: string | null
+  manufacturer?: string | null
+  origin_country?: string | null
+  purchase_unit?: string | null
+  sale_unit?: string | null
+  conversion_factor?: number
+  purchase_price?: number
+  sale_price?: number
+  effective_sale_price?: number
+  min_stock?: number
+  max_stock?: number
+  rack_location?: string | null
+  item_type?: 'drug' | 'supply'
+  status?: 'active' | 'inactive' | 'discontinued'
+  notes?: string | null
+  batches_count?: number
 }
 
 export interface PrescriptionItem {
@@ -562,6 +584,11 @@ export interface PrescriptionItem {
   duration?: string | null
   quantity: number
   instructions?: string | null
+  dispensed_quantity: number
+  remaining_quantity: number
+  status: 'pending' | 'partial' | 'dispensed' | 'cancelled' | 'unavailable'
+  unit_price?: number | null
+  dispense_notes?: string | null
 }
 
 export interface Dispense {
@@ -577,6 +604,11 @@ export interface Dispense {
   dispensed_at?: string | null
 }
 
+export interface InsuranceProviderRef {
+  id: number
+  name: string
+}
+
 export interface Prescription {
   id: number
   prescription_number: string
@@ -588,14 +620,325 @@ export interface Prescription {
   branch?: Branch
   doctor_id?: number | null
   doctor?: User | null
-  status: 'pending' | 'dispensed' | 'cancelled'
+  status: 'pending' | 'partially_dispensed' | 'dispensed' | 'cancelled'
+  source?: 'clinic' | 'external'
+  sent_to_pharmacy_at?: string | null
+  pharmacist_notes?: string | null
+  insurance_provider_id?: number | null
+  insurance_provider?: InsuranceProviderRef | null
   notes?: string | null
   prescribed_at?: string | null
   dispensed_at?: string | null
   dispensed_by?: number | null
   items?: PrescriptionItem[]
   dispenses?: Dispense[]
+  sales?: PharmacySale[]
   created_at: string
+}
+
+export interface PharmacyWarehouse {
+  id: number
+  branch_id: number
+  code: string
+  name_ar: string
+  name_en?: string | null
+  is_default: boolean
+  is_active: boolean
+}
+
+export interface MedicationBatch {
+  id: number
+  medication_id: number
+  warehouse_id: number
+  medication?: Medication
+  warehouse?: PharmacyWarehouse
+  batch_number: string
+  manufactured_at?: string | null
+  expires_at?: string | null
+  purchase_price: number
+  sale_price: number
+  quantity_on_hand: number
+  quantity_reserved: number
+  available_quantity: number
+  is_expired: boolean
+  is_active: boolean
+}
+
+export interface StockMovement {
+  id: number
+  branch_id: number
+  warehouse_id?: number | null
+  medication_id: number
+  medication_batch_id?: number | null
+  medication?: Medication
+  batch?: MedicationBatch
+  warehouse?: PharmacyWarehouse
+  movement_type: string
+  quantity: number
+  unit_cost: number
+  unit_price: number
+  reference_type?: string | null
+  reference_id?: number | null
+  notes?: string | null
+  performed_by?: number | null
+  performer?: User
+  occurred_at: string
+}
+
+export interface Supplier {
+  id: number
+  code: string
+  name: string
+  contact_person?: string | null
+  phone?: string | null
+  email?: string | null
+  address?: string | null
+  tax_number?: string | null
+  opening_balance: number
+  is_active: boolean
+  notes?: string | null
+}
+
+export interface PurchaseOrderItem {
+  id: number
+  purchase_order_id: number
+  medication_id: number
+  medication?: Medication
+  quantity: number
+  received_quantity: number
+  unit_cost: number
+  discount_amount: number
+  tax_amount: number
+  line_total: number
+}
+
+export interface PurchaseOrder {
+  id: number
+  po_number: string
+  branch_id: number
+  warehouse_id?: number | null
+  supplier_id: number
+  supplier?: Supplier
+  status: 'draft' | 'approved' | 'partial' | 'received' | 'cancelled'
+  ordered_at?: string | null
+  expected_at?: string | null
+  subtotal: number
+  discount_total: number
+  tax_total: number
+  total: number
+  notes?: string | null
+  items?: PurchaseOrderItem[]
+  created_at: string
+}
+
+export interface GoodsReceiptItem {
+  id: number
+  goods_receipt_id: number
+  purchase_order_item_id?: number | null
+  medication_id: number
+  medication?: Medication
+  medication_batch_id?: number | null
+  batch?: MedicationBatch
+  batch_number?: string | null
+  expires_at?: string | null
+  quantity: number
+  free_quantity: number
+  unit_cost: number
+  sale_price: number
+  discount_amount: number
+  tax_amount: number
+  line_total: number
+}
+
+export interface GoodsReceipt {
+  id: number
+  grn_number: string
+  purchase_order_id?: number | null
+  supplier_id: number
+  supplier?: Supplier
+  branch_id: number
+  warehouse_id?: number | null
+  invoice_number?: string | null
+  received_at?: string | null
+  payment_type: string
+  status: string
+  subtotal: number
+  discount_total: number
+  tax_total: number
+  total: number
+  paid_amount: number
+  due_amount: number
+  notes?: string | null
+  items?: GoodsReceiptItem[]
+  created_at: string
+}
+
+export interface SupplierPayment {
+  id: number
+  supplier_id: number
+  supplier?: Supplier
+  goods_receipt_id?: number | null
+  amount: number
+  method: string
+  reference?: string | null
+  paid_at?: string | null
+  notes?: string | null
+}
+
+export interface PharmacyShift {
+  id: number
+  branch_id: number
+  warehouse_id?: number | null
+  opened_by: number
+  operator?: User
+  closed_by?: number | null
+  closer?: User
+  opening_cash: number
+  expected_cash: number
+  actual_cash?: number | null
+  variance?: number | null
+  status: 'open' | 'closed'
+  opened_at: string
+  closed_at?: string | null
+  notes?: string | null
+}
+
+export interface PharmacySaleItem {
+  id: number
+  pharmacy_sale_id: number
+  medication_id: number
+  medication?: Medication
+  medication_batch_id?: number | null
+  prescription_item_id?: number | null
+  quantity: number
+  returned_quantity: number
+  unit_price: number
+  discount_amount: number
+  tax_amount: number
+  line_total: number
+  insurance_covered: number
+  patient_share: number
+}
+
+export interface PharmacySalePayment {
+  id: number
+  pharmacy_sale_id: number
+  method: string
+  amount: number
+  reference?: string | null
+  paid_at?: string | null
+}
+
+export interface PharmacySale {
+  id: number
+  sale_number: string
+  branch_id: number
+  warehouse_id?: number | null
+  shift_id?: number | null
+  patient_id?: number | null
+  patient?: Patient
+  prescription_id?: number | null
+  prescription?: Prescription
+  doctor_id?: number | null
+  insurance_provider_id?: number | null
+  insurance_provider?: InsuranceProviderRef | null
+  sale_type: 'walk_in' | 'prescription'
+  status: 'completed' | 'cancelled' | 'returned' | 'partial_return'
+  subtotal: number
+  discount_total: number
+  tax_total: number
+  total: number
+  insurance_amount: number
+  patient_amount: number
+  paid_amount: number
+  due_amount: number
+  payment_method?: string | null
+  notes?: string | null
+  sold_by?: number | null
+  soldBy?: User
+  sold_at: string
+  items?: PharmacySaleItem[]
+  payments?: PharmacySalePayment[]
+  returns?: PharmacySaleReturn[]
+}
+
+export interface PharmacySaleReturnItem {
+  id: number
+  pharmacy_sale_return_id: number
+  pharmacy_sale_item_id: number
+  medication_id: number
+  medication?: Medication
+  quantity: number
+  restock: boolean
+  condition: 'good' | 'damaged' | 'expired'
+  line_total: number
+}
+
+export interface PharmacySaleReturn {
+  id: number
+  return_number: string
+  pharmacy_sale_id: number
+  sale?: PharmacySale
+  branch_id: number
+  shift_id?: number | null
+  total_amount: number
+  insurance_amount: number
+  patient_amount: number
+  reason?: string | null
+  status: string
+  items?: PharmacySaleReturnItem[]
+  returned_at: string
+}
+
+export interface StocktakeItem {
+  id: number
+  stocktake_id: number
+  medication_id: number
+  medication?: Medication
+  medication_batch_id?: number | null
+  batch?: MedicationBatch
+  system_quantity: number
+  counted_quantity?: number | null
+  variance_quantity: number
+  unit_cost: number
+  variance_value: number
+  reason?: string | null
+}
+
+export interface Stocktake {
+  id: number
+  stocktake_number: string
+  branch_id: number
+  warehouse_id?: number | null
+  status: 'draft' | 'in_progress' | 'approved' | 'cancelled'
+  is_partial: boolean
+  notes?: string | null
+  approved_at?: string | null
+  items?: StocktakeItem[]
+  created_at: string
+}
+
+export interface PharmacyDashboard {
+  period: { from: string; to: string }
+  sales: { count: number; total: number; insurance_amount: number; patient_amount: number; paid_amount: number }
+  returns: { count: number; total: number }
+  purchases: { count: number; total: number; due: number }
+  alerts: { expiring_90_days: number; expired: number; low_stock: number }
+  pending_prescriptions: number
+  top_medications: Array<{ id: number; code: string; name_ar: string; name_en?: string; quantity: number; revenue: number }>
+  daily_sales: Array<{ day: string; sales_count: number; total: number; insurance_amount: number }>
+}
+
+export interface PharmacyAlerts {
+  expiring: MedicationBatch[]
+  expired: MedicationBatch[]
+  low_stock: Medication[]
+  counts: { expiring: number; expired: number; low_stock: number }
+}
+
+export interface PharmacyValuation {
+  items: Array<{ medication_id: number; quantity: number; cost_value: number; sale_value: number }>
+  totals: { quantity: number; cost_value: number; sale_value: number }
 }
 
 export interface InvoiceItem {

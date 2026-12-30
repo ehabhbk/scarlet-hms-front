@@ -49,6 +49,7 @@ import { Tabs } from '@/components/ui/Tabs'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { StatusBadge } from '@/components/ui/StatusBadge'
 import { api, parseApiError } from '@/lib/api'
+import { pharmacyApi } from '@/lib/pharmacyApi'
 import { printLabOrderReport } from '@/utils/printLabOrder'
 import type {
   ApiEnvelope,
@@ -371,6 +372,66 @@ export function EncounterDetailPage() {
   const radiologyOrders = chart?.radiology_orders ?? []
   const prescriptions = chart?.prescriptions ?? []
   const appointments = chart?.appointments ?? []
+
+  // Medication request (clinic -> pharmacy)
+  const [rxModalOpen, setRxModalOpen] = useState(false)
+  const [rxSearch, setRxSearch] = useState('')
+  const [rxItems, setRxItems] = useState<Array<{ medication_id: number; name: string; price: number; quantity: string; dosage: string; frequency: string; duration: string; instructions: string }>>([])
+  const [rxNotes, setRxNotes] = useState('')
+  const rxMeds = useQuery({
+    queryKey: ['encounter-rx-meds', rxSearch],
+    queryFn: () => pharmacyApi.medications({ search: rxSearch, status: 'active', per_page: 15 }),
+    enabled: rxModalOpen && rxSearch.trim().length >= 1,
+  })
+  const addRxMed = (med: { id: number; name_ar: string; name_en?: string | null; sale_price?: number | string | null; unit_price?: number | string | null }) => {
+    if (rxItems.some((i) => i.medication_id === med.id)) return
+    setRxItems((prev) => [...prev, {
+      medication_id: med.id,
+      name: med.name_en || med.name_ar,
+      price: Number(med.sale_price ?? med.unit_price ?? 0),
+      quantity: '1',
+      dosage: '',
+      frequency: '',
+      duration: '',
+      instructions: '',
+    }])
+    setRxSearch('')
+  }
+  const updateRxItem = (id: number, patch: Partial<(typeof rxItems)[number]>) => {
+    setRxItems((prev) => prev.map((i) => i.medication_id === id ? { ...i, ...patch } : i))
+  }
+  const removeRxItem = (id: number) => setRxItems((prev) => prev.filter((i) => i.medication_id !== id))
+  const submitRx = useMutation({
+    mutationFn: async () => {
+      if (!encounter) throw new Error('No encounter')
+      if (rxItems.length === 0) throw new Error('No items')
+      return api.post('/prescriptions', {
+        patient_id: encounter.patient_id,
+        encounter_id: encounter.id,
+        branch_id: encounter.branch_id,
+        doctor_id: encounter.doctor_id ?? undefined,
+        notes: rxNotes || undefined,
+        items: rxItems.map((i) => ({
+          medication_id: i.medication_id,
+          quantity: Number(i.quantity) || 1,
+          dosage: i.dosage || undefined,
+          frequency: i.frequency || undefined,
+          duration: i.duration || undefined,
+          instructions: i.instructions || undefined,
+        })),
+      })
+    },
+    onSuccess: () => {
+      toast.success(t('encounters.rxSent', { defaultValue: 'Medication request sent to pharmacy.' }))
+      setRxModalOpen(false)
+      setRxItems([])
+      setRxNotes('')
+      setRxSearch('')
+      invalidate()
+      void queryClient.invalidateQueries({ queryKey: ['pharmacy'] })
+    },
+    onError: (error) => toast.error(parseApiError(error).message || t('errors.generic')),
+  })
 
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: ['encounter', encounterId] })
@@ -1736,9 +1797,17 @@ export function EncounterDetailPage() {
 
       {tab === 'treatments' ? (
         <div className="card">
-          <div className="flex items-center gap-2 border-b border-line px-5 py-4">
-            <Pill className="h-4 w-4 text-scarlet-700" />
-            <h2 className="text-sm font-bold text-ink">{t('encounters.tabTreatments')}</h2>
+          <div className="flex items-center justify-between gap-2 border-b border-line px-5 py-4">
+            <div className="flex items-center gap-2">
+              <Pill className="h-4 w-4 text-scarlet-700" />
+              <h2 className="text-sm font-bold text-ink">{t('encounters.tabTreatments')}</h2>
+            </div>
+            {!locked && canUpdate ? (
+              <Button size="sm" onClick={() => setRxModalOpen(true)}>
+                <Plus className="h-3.5 w-3.5" />
+                {t('encounters.requestMedication', { defaultValue: 'Request medication' })}
+              </Button>
+            ) : null}
           </div>
           {prescriptions && prescriptions.length ? (
             <div className="divide-y divide-line">
@@ -1748,11 +1817,17 @@ export function EncounterDetailPage() {
                     <p className="text-sm font-bold text-ink">{prescription.prescription_number}</p>
                     <Badge tone={prescription.status === 'dispensed' ? 'success' : 'warning'}>{prescription.status}</Badge>
                   </div>
-                  <p className="mt-0.5 text-[11px] text-ink-muted">{prescription.doctor?.name ?? '—'} · {prescription.prescribed_at ? formatDateTime(prescription.prescribed_at, locale) : ''}</p>
+                  <p className="mt-0.5 text-[11px] text-ink-muted">{prescription.doctor?.name ?? '-'} - {prescription.prescribed_at ? formatDateTime(prescription.prescribed_at, locale) : ''}</p>
                   {prescription.items?.length ? (
-                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    <div className="mt-2 space-y-1">
                       {prescription.items.map((item) => (
-                        <Badge key={item.id} tone="neutral">{item.medication?.name_ar || item.medication?.name_en || '—'}</Badge>
+                        <div key={item.id} className="flex flex-wrap items-center gap-2 text-xs">
+                          <Badge tone="neutral">{item.medication?.name_en || item.medication?.name_ar || '-'}</Badge>
+                          {item.dosage ? <span className="text-ink-muted">{item.dosage}</span> : null}
+                          {item.frequency ? <span className="text-ink-muted">· {item.frequency}</span> : null}
+                          {item.duration ? <span className="text-ink-muted">· {item.duration}</span> : null}
+                          {item.quantity ? <span className="text-ink-muted">· Qty {item.quantity}</span> : null}
+                        </div>
                       ))}
                     </div>
                   ) : null}
@@ -1764,6 +1839,91 @@ export function EncounterDetailPage() {
           )}
         </div>
       ) : null}
+
+      <Modal
+        open={rxModalOpen}
+        onClose={() => setRxModalOpen(false)}
+        title={t('encounters.requestMedication', { defaultValue: 'Request medication' })}
+        size="lg"
+        footer={(
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setRxModalOpen(false)}>{t('common.cancel')}</Button>
+            <Button loading={submitRx.isPending} disabled={rxItems.length === 0} onClick={() => submitRx.mutate()}>
+              {t('encounters.sendToPharmacy', { defaultValue: 'Send to pharmacy' })}
+            </Button>
+          </div>
+        )}
+      >
+        <div className="space-y-4">
+          <div>
+            <label className="mb-1.5 block text-sm font-medium text-ink">{t('pharmacy.pos.medication', { defaultValue: 'Medication' })}</label>
+            <Input
+              value={rxSearch}
+              onChange={(e) => setRxSearch(e.target.value)}
+              placeholder={t('encounters.searchMedication', { defaultValue: 'Type medication name...' })}
+              autoFocus
+            />
+            {rxSearch.trim().length >= 1 && (rxMeds.data?.data?.length ?? 0) > 0 ? (
+              <div className="mt-2 max-h-48 overflow-auto rounded-xl border border-line bg-white shadow-sm">
+                {(rxMeds.data?.data ?? []).map((med) => (
+                  <button
+                    key={med.id}
+                    type="button"
+                    className="flex w-full items-center justify-between px-3 py-2 text-start text-sm hover:bg-scarlet-50"
+                    onClick={() => addRxMed(med as any)}
+                  >
+                    <span className="font-medium text-ink">{med.name_en || med.name_ar}</span>
+                    <span className="text-xs text-ink-muted">{Number(med.sale_price ?? med.unit_price ?? 0).toFixed(2)}</span>
+                  </button>
+                ))}
+              </div>
+            ) : rxSearch.trim().length >= 1 && !rxMeds.isLoading ? (
+              <p className="mt-2 text-xs text-ink-muted">{t('common.noData')}</p>
+            ) : null}
+          </div>
+
+          {rxItems.length === 0 ? (
+            <p className="rounded-xl border border-dashed border-line px-4 py-6 text-center text-sm text-ink-muted">
+              {t('encounters.addMedicationHint', { defaultValue: 'Search and select medications to add to the request.' })}
+            </p>
+          ) : (
+            <div className="space-y-3">
+              {rxItems.map((item) => (
+                <div key={item.medication_id} className="rounded-xl border border-line bg-surface/40 p-3">
+                  <div className="mb-3 flex items-center justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-semibold text-ink">{item.name}</p>
+                      <p className="text-xs text-ink-muted">{item.price.toFixed(2)}</p>
+                    </div>
+                    <Button variant="ghost" size="sm" onClick={() => removeRxItem(item.medication_id)}>{t('common.remove', { defaultValue: 'Remove' })}</Button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+                    <Field label={t('pharmacy.rx.quantity', { defaultValue: 'Qty' })}>
+                      <Input type="number" min="1" value={item.quantity} onChange={(e) => updateRxItem(item.medication_id, { quantity: e.target.value })} />
+                    </Field>
+                    <Field label={t('pharmacy.rx.dosage', { defaultValue: 'Dosage' })}>
+                      <Input value={item.dosage} onChange={(e) => updateRxItem(item.medication_id, { dosage: e.target.value })} placeholder="500mg" />
+                    </Field>
+                    <Field label={t('pharmacy.rx.frequency', { defaultValue: 'Frequency' })}>
+                      <Input value={item.frequency} onChange={(e) => updateRxItem(item.medication_id, { frequency: e.target.value })} placeholder="3x/day" />
+                    </Field>
+                    <Field label={t('pharmacy.rx.duration', { defaultValue: 'Duration' })}>
+                      <Input value={item.duration} onChange={(e) => updateRxItem(item.medication_id, { duration: e.target.value })} placeholder="5 days" />
+                    </Field>
+                    <Field label={t('pharmacy.rx.instructions', { defaultValue: 'Instructions' })}>
+                      <Input value={item.instructions} onChange={(e) => updateRxItem(item.medication_id, { instructions: e.target.value })} />
+                    </Field>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <Field label={t('pharmacy.catalog.notes', { defaultValue: 'Notes' })}>
+            <Textarea value={rxNotes} onChange={(e) => setRxNotes(e.target.value)} rows={2} />
+          </Field>
+        </div>
+      </Modal>
 
       {tab === 'appointments' ? (
         <div className="card">

@@ -89,7 +89,17 @@ export default function App() {
           <Route path="/encounters" element={guard('encounters.view', <EncountersPage />)} />
           <Route path="/encounters/:id" element={guard('encounters.view', <EncounterDetailPage />)} />
 
-          <Route path="/pharmacy" element={guard('prescriptions.view', <PharmacyPage />)} />
+          <Route
+            path="/pharmacy"
+            element={
+              <RequirePermission
+                permission={['prescriptions.view', 'pharmacy.view', 'pharmacy.manage', 'pharmacy.sales.create', 'pharmacy.inventory.view', 'pharmacy.purchasing.view', 'pharmacy.reports.view', 'pharmacy.shift.manage', 'pharmacy.stocktake.manage']}
+                mode="any"
+              >
+                <PharmacyPage />
+              </RequirePermission>
+            }
+          />
           <Route path="/billing" element={guard('billing.view', <BillingPage />)} />
           <Route path="/insurance" element={guard('insurance.view', <InsurancePage />)} />
           <Route path="/insurance/:providerId/contracts/:category" element={guard('insurance.view', <InsuranceContractCategoryPage />)} />
